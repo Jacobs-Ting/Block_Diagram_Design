@@ -97,12 +97,37 @@
     if(rfFields.length){
       panel.append(text('h3','section-title','RF / LINK BUDGET'));
       for(const [key,label,min,max,step] of rfFields){
-        field(panel,label,c[key],(value,input)=>{const ok=P.update(c.id,{[key]:value},'rf-update');if(!ok){input.value=c[key]??'';input.setCustomValidity('此數量或參數無效；減少 port 前請先移除相關連線。');input.reportValidity();}else if(step===1)render();},{name:key,number:true,min,max,step:step===1?undefined:step,nullable:step!==1,commit:true,placeholder:step===1?'':'尚未設定'});
+        field(panel,label,c[key],(value,input)=>{const ok=P.update(c.id,{[key]:value},'rf-update');if(!ok){input.value=c[key]??'';input.setCustomValidity('此數量或參數無效；減少 port 前請先移除相關連線。');input.reportValidity();}else if(step===1||c.type==='PA')render();},{name:key,number:true,min,max,step:step===1?undefined:step,nullable:step!==1,commit:true,placeholder:step===1?'':'尚未設定'});
       }
       if(['SMA Edge Mount','IPEX'].includes(c.type))panel.append(text('p','inspector-note','RF 接頭以被動元件模型計入 Link Budget：Loss 為接頭在工作頻率的插入損耗（請依料號 datasheet；配接線材損耗請填在連線 Loss），Max Input Level 為功率耐受上限。未填值時路徑會標示「未完成」，不會以假定值代入。'+(c.type==='SMA Edge Mount'?' 側插 SMA 須貼齊板邊，Placement 中可使用「貼齊最近板邊」。':'')));
+      if(c.type==='PA'){
+        const m=P.paModel?.(c),box=text('div','pa-readout','');box.id='pa-readout';
+        if(!m)box.append(text('p','inspector-note','填入 Vcc 與靜態電流 Iq（AB 類可再填工作電流 Icc），即可依 Link Budget 的輸出功率估算 DC 功耗、效率與廢熱；未填時使用下方手動功耗。'));
+        else{const f=(v,d=2)=>Number.isFinite(v)?v.toFixed(d):'—',pct=v=>Number.isFinite(v)?(v*100).toFixed(1)+' %':'—';
+          for(const [label,value] of [['DC 功耗 P_DC',`${f(m.pdcW,3)} W（${f(m.vcc)} V × ${f(m.currentmA,1)} mA${m.usingIcc?' Icc':' Iq'}）`],['RF 輸出 P_out',m.poutDbm===null?'—（Link Budget 未完成）':`${f(m.poutDbm)} dBm = ${f(m.poutW*1000,1)} mW`],['RF 輸入 P_in',m.pinDbm===null?'—':`${f(m.pinDbm)} dBm（Gain ${f(m.gainDb,1)} dB）`],['PAE',pct(m.pae)],['汲極效率 η',pct(m.drainEff)],['廢熱',`${f(m.heatW,3)} W`]]){const row=text('div','pa-row','');row.append(text('span','',label),text('strong','',value));box.append(row);}
+          for(const w of m.warnings)box.append(text('p','pa-warning','⚠ '+w));}
+        panel.append(box);
+      }
       if(P.isTrx(c))panel.append(text('p','inspector-note','Tx／Rx 各最多 4 路，共用本元件 RF 參數；路數會自動更新 TXn／RXn RF ports。請從具名 RF port 接線。'));
     }
     if(P.isTrx(c)||c.type==='RF Switch'||c.type==='Balun'){panel.append(text('p','inspector-note',c.type==='Balun'?'左側 BAL 為差分平衡端，右側 UNBAL 為單端；請填入 Balun 的 Loss／Max Input Level。':c.type==='RF Switch'?'左側 RF1～RFN 為分支，右側固定一個 RFC 共用端。每條切換路徑為 RFN ↔ RFC；兩端分別填入 Loss／Max Level，損耗相加。':'RF port 由 Tx／Rx 路數管理；請從對應 TXn／RXn 接線，通道會自動辨識。'));ports(c);}
+    if(!P.isScrewHole(c)){
+      panel.append(text('h3','section-title','功耗 / POWER'));
+      const pw=text('div','field-row','');
+      const paModel=c.type==='PA'?P.paModel?.(c):null;
+      for(const [key,label] of [['powerW','典型功耗 (W)'],['powerMaxW','峰值功耗 (W)']])if(!paModel)field(pw,label,c[key],(value,input)=>{if(!P.update(c.id,{[key]:value},'power-update')){input.value=c[key]??'';input.setCustomValidity('功耗須為 0–1000 W，且峰值不可小於典型值。');input.reportValidity();}else input.setCustomValidity('');},{name:key,number:true,min:0,max:1000,step:.001,nullable:true,commit:true,placeholder:'尚未設定'});
+      if(paModel){panel.append(text('p','inspector-note',`由 PA 模型自動計算：DC 功耗 ${paModel.pdcW.toFixed(3)} W（PRD 電源預算）、廢熱 ${paModel.heatW.toFixed(3)} W（發熱評估）。清除 Vcc 或電流即可改回手動功耗。`));}else
+      panel.append(pw,text('p','inspector-note',P.powerOptional(c)?'被動／機構／連接器類元件通常可留空（視為 0 W）。':'典型功耗用於 PRD 功耗估算與 3D 發熱評估；峰值可選填，用於最壞情況電源預算。'+(c.power&&c.powerW===null?` 原 Power 文字：「${c.power}」`:'')));
+    }
+    if(!P.isScrewHole(c)&&!P.rfConnectorKind?.(c)){
+      panel.append(text('h3','section-title','散熱片 / HEAT SINK'));
+      const preset=P.heatsinkPresets.find(([,, th,h])=>th===c.heatsinkThetaSa&&(th===null||h===c.heatsinkHeightMm))?.[0]??(c.heatsinkThetaSa===null?'none':'custom');
+      field(panel,'散熱方案',preset,value=>{const p=P.heatsinkPresets.find(x=>x[0]===value);if(p)P.update(c.id,{heatsinkThetaSa:p[2],heatsinkHeightMm:p[3]},'thermal-update');render();},{name:'heatsinkPreset',commit:true,choices:[...P.heatsinkPresets.map(([k,label,th])=>[k,th===null?label:`${label} · θsa ≈ ${th} °C/W`]),...(preset==='custom'?[['custom','自訂']]:[])]});
+      if(c.heatsinkThetaSa!==null){const row=text('div','field-row','');
+        for(const [key,label,min,max,step] of [['heatsinkThetaSa','散熱片熱阻 θsa (°C/W)',.05,200,.1],['heatsinkThetaCs','介面材料 θcs (°C/W)',0,50,.05],['heatsinkHeightMm','散熱片高度 (mm)',.5,100,.5]])field(key==='heatsinkHeightMm'?panel:row,label,c[key],(value,input)=>{if(value===null||!P.update(c.id,{[key]:value},'thermal-update')){input.value=c[key];input.setCustomValidity('數值超出範圍');input.reportValidity();}else{input.setCustomValidity('');render();}},{name:key,number:true,min,max,step,commit:true});
+        panel.insertBefore(row,panel.lastChild);}
+      panel.append(text('p','inspector-note',c.heatsinkThetaSa===null?'選擇散熱方案後，發熱評估會加入經散熱片直接散到環境的熱路徑。':`總熱阻 θcs + θsa = ${(c.heatsinkThetaSa+c.heatsinkThetaCs).toFixed(2)} °C/W。預設值為常見尺寸的參考量級，實際請依散熱片 datasheet 的 θsa（含風速條件）與導熱墊／膏的 θcs 填入。`));
+    }
     if(c.type==='CPU'){
       panel.append(text('h3','section-title','CPU 規格'));
       field(panel,'CPU 核心數',c.cpuCores,value=>P.update(c.id,{cpuCores:value}),{name:'cpuCores',number:true,min:1,max:1024,nullable:true,commit:true});
@@ -196,7 +221,7 @@
     field(panel,'Font Size',c.fontSize||15,value=>P.update(c.id,{fontSize:value}),{number:true,min:8,max:48});
     field(panel,'Text Color',c.textColor||'#dce5ee',value=>P.update(c.id,{textColor:value}),{color:true});
     field(panel,'旋轉角度',Math.round(c.rotation*10)/10,value=>P.update(c.id,{rotation:Number(value)},'rotate'),{name:'rotation',number:true,min:0,max:359});
-    for(const [key,label] of [['description','Description'],['voltage','Voltage'],['frequency','Frequency'],['power','Power'],['notes','Notes']])field(panel,label,c[key],value=>P.update(c.id,{[key]:value}),{multiline:['description','notes'].includes(key)});
+    for(const [key,label] of [['description','Description'],['voltage','Voltage'],['frequency','Frequency'],['notes','Notes']])field(panel,label,c[key],value=>P.update(c.id,{[key]:value}),{multiline:['description','notes'].includes(key)});
     if(!P.isTrx(c)&&!['RF Switch','Balun'].includes(c.type))ports(c);
     const edges=P.state.connections.filter(e=>e.source.componentId===c.id||e.target.componentId===c.id);
     panel.append(text('h3','section-title',`CONNECTIONS / ${edges.length}`));

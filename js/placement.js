@@ -39,7 +39,7 @@
   function overlaps(a,b){const x=size(a),y=size(b);return a.x<b.x+y.w&&a.x+x.w>b.x&&a.y<b.y+y.h&&a.y+x.h>b.y;}
   function render(){
     const board=P.state.board;for(const key of ['width','height','thickness'])if(!boardDraft.has(key))$('board-'+key).value=board[key];P.pcb3d.render(selected);
-    const highest=face=>Math.max(0,...P.state.placements.filter(p=>side(p)===face).map(p=>P.component(p.componentId)?.icThickness||0));
+    const partHeight=c=>(c?.icThickness||0)+(P.hasHeatsink?.(c)?c.heatsinkHeightMm:0),highest=face=>Math.max(0,...P.state.placements.filter(p=>side(p)===face).map(p=>partHeight(P.component(p.componentId))));
     const top=highest('top'),bottom=highest('bottom');$('height-summary').textContent=`Top 最高 IC：${top} mm · Bottom 最高 IC：${bottom} mm · 整體高度：${Number((board.thickness+top+bottom).toFixed(3))} mm`;
     // Edge-launch connectors overhang the board: widen the view so their barrels stay visible.
     margin=Math.max(5,...P.state.placements.map(p=>(P.connectorModel(P.component(p.componentId),board.thickness)?.overhang||0)+2));
@@ -82,6 +82,8 @@
       g.append(node('rect',{x:body.x,y:body.y,width:body.w,height:body.h,rx:.6,fill:'#202b38',stroke:P.colors[c.category]||'#99aabb','stroke-width':.4}));
       // A pin marker and edge pads make the planning footprint distinct from a logical block.
       if(c.icPackage==='QFN')for(let i=1;i<=4;i++){g.append(node('rect',{x:-.8,y:h*i/5-.35,width:.8,height:.7,fill:'#c1cbd1'}),node('rect',{x:w,y:h*i/5-.35,width:.8,height:.7,fill:'#c1cbd1'}));}
+      // Heat sink marker: fin stripes over the package in the top view.
+      if(P.hasHeatsink(c)){const fins=Math.max(3,Math.round(w/1.4));for(let i=0;i<fins;i++)g.append(node('rect',{x:.4+i*(w-.8)/fins,y:.4,width:Math.max(.12,(w-.8)/fins*.35),height:h-.8,fill:'#c4ccd5',opacity:.55,'pointer-events':'none',class:'pcb-heatsink'}));}
       g.append(node('circle',{cx:1.3,cy:1.3,r:.45,fill:'#f5d17d'}),node('text',{x:w/2,y:h/2,'text-anchor':'middle','font-size':Math.min(2,w/Math.max(c.name.length*.6,1)),fill:'#eef4fa'},c.name),node('text',{x:w/2,y:h/2+2.5,'text-anchor':'middle','font-size':1.2,fill:'#a1b4c7'},`${p.width} × ${p.height} mm · ${p.rotation}°`),node('title',{},`${c.name}\n${c.partNumber||'虛擬 IC'} · ${c.icPackage==='Custom'?(c.packageSpec||'自訂'):c.icPackage}${['SOT','TQFP'].includes(c.icPackage)?' '+c.icPinCount+' PIN':''}\n${P.componentPorts(c.id).length} 個介面 Port（非實體腳位）`));parts.append(g);
     }
     $('placement-message').textContent=`PCB ${board.width} × ${board.height} mm · 面積 ${board.width*board.height} mm² · ${activeSide()==='top'?'Top 上表面':'Bottom 下表面'}（共用 Top 視角 XY 座標） · 已擺放 ${P.state.placements.length} / ${P.state.components.length} 顆 IC · ${collisions.size?collisions.size+' 顆元件重疊，請調整位置':'無元件重疊'} · 左上角為原點。虛擬尺寸供規劃使用。`;

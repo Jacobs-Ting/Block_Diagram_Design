@@ -40,7 +40,7 @@
     let warnings=[...route.warnings],valid=route.complete;
     const requireValue=(c,key)=>{const v=c[key];if(!Number.isFinite(v)){warnings.push(`${c.name}：缺少 ${key}`);valid=false;return NaN;}return v;};
     const nodes=kind==='tx'?route.nodes:[...route.nodes].reverse(),edges=kind==='tx'?route.edges:[...route.edges].reverse(),stages=[];
-    const add=(name,gain,nf,cap=null,ref=null)=>stages.push({name,gain,nf,cap,ref});
+    const add=(name,gain,nf,cap=null,ref=null,id=null)=>stages.push({name,gain,nf,cap,ref,id});
     if(kind==='tx')add(`${trx.name} Tx DA`,0,null,requireValue(trx,'txPower'),'output');
     for(let i=0;i<nodes.length;i++){
       const c=P.component(nodes[i]);if(!c)continue;
@@ -65,7 +65,7 @@
         }
       }
       else if(passive.includes(c.type)){const loss=requireValue(c,'rfLoss');const limit=kind==='tx'?requireValue(c,'maxInput'):c.maxInput;add(c.name,-loss,kind==='rx'?loss:null,kind==='tx'?limit:null,'input');}
-      else if(c.type==='PA'&&kind==='tx')add(c.name,requireValue(c,'rfGain'),null,requireValue(c,'p1db'),'output');
+      else if(c.type==='PA'&&kind==='tx')add(c.name,requireValue(c,'rfGain'),null,requireValue(c,'p1db'),'output',c.id);
       else if(c.type==='LNA'){add(c.name,requireValue(c,'rfGain'),kind==='rx'?requireValue(c,'rfNf'):null);if(kind==='tx')warnings.push(`${c.name}：Tx 計入線性 Gain，但未提供壓縮／最大輸出模型`);}
       else {warnings.push(`${c.name} (${c.type})：沒有此方向的 RF 模型`);valid=false;}
     }
@@ -91,4 +91,28 @@
     return rows;
   }
   P.linkBudget={evaluate,routes};
+  // PA DC / thermal model from Vcc and current (Iq, or Icc at the operating output when given).
+  // P_DC = Vcc·I;  P_out from the Link Budget Tx path through this PA;  P_in = P_out − Gain;
+  // PAE = (P_out − P_in)/P_DC;  drain efficiency = P_out/P_DC;  waste heat = P_DC + P_in − P_out.
+  const dbmW=d=>10**(d/10)/1000;
+  P.paModel=(c,rows)=>{
+    if(c?.type!=='PA'||!(c.paVcc>0))return null;
+    const usingIcc=c.paIccmA>0,currentmA=usingIcc?c.paIccmA:c.paIqmA;if(!(currentmA>0))return null;
+    rows=rows||evaluate();const pdcW=c.paVcc*currentmA/1000,warnings=[];
+    const best=rows.filter(r=>r.kind==='tx'&&r.valid).flatMap(r=>r.stages.filter(s=>s.id===c.id&&Number.isFinite(s.power)).map(s=>({out:s.power,gain:s.gain,path:r.path}))).sort((a,b)=>b.out-a.out)[0];
+    let poutDbm=null,pinDbm=null,poutW=0,pinW=0;
+    if(best){poutDbm=best.out;pinDbm=best.out-best.gain;poutW=dbmW(poutDbm);pinW=dbmW(pinDbm);}
+    else warnings.push('Link Budget 尚無經過此 PA 的有效 Tx 路徑：暫以無 RF 輸出估算（廢熱 = DC 功耗，最壞情況）');
+    let heatW=pdcW+pinW-poutW;
+    if(poutW-pinW>pdcW){warnings.push('RF 增加的功率超過 DC 輸入功率，物理上不可能：請確認 Vcc／電流或 Link Budget 輸出');heatW=0;}
+    else if(!usingIcc&&poutW>pdcW/2)warnings.push('輸出功率超過 Class-A 理論上限（效率 50%）：AB／B 類 PA 的工作電流大於 Iq，請填入「工作電流 Icc」');
+    return {vcc:c.paVcc,currentmA,usingIcc,pdcW,poutDbm,pinDbm,poutW,pinW,gainDb:best?.gain??c.rfGain,path:best?.path||null,pae:pdcW>0?(poutW-pinW)/pdcW:null,drainEff:pdcW>0?poutW/pdcW:null,heatW:Math.max(0,heatW),warnings};
+  };
+  // Supply power (for the PRD budget) and dissipated heat (for the thermal map) of any component.
+  P.componentPower=(c,rows)=>{
+    const pa=c?.type==='PA'?P.paModel(c,rows):null;
+    if(pa)return {supplyW:pa.pdcW,peakSupplyW:pa.pdcW,heatW:pa.heatW,peakHeatW:pa.heatW,source:'pa',pa};
+    const typ=Number.isFinite(c?.powerW)?c.powerW:null,peak=Number.isFinite(c?.powerMaxW)?c.powerMaxW:typ;
+    return {supplyW:typ,peakSupplyW:peak,heatW:typ,peakHeatW:peak,source:typ===null?'missing':'manual'};
+  };
 })(window.Planner);

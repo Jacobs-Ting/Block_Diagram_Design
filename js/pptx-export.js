@@ -225,11 +225,22 @@
     const memCols=[1.9,1,1.4,2.2,1.1,2.1,1,1.7];
     flowTables(add,'PRD 分析 · 運算與記憶體規格','CPU 核心數／時脈取自 CPU 規格欄位；容量取自記憶體 / 儲存容量欄位；速率取自 Frequency 欄位',[
       {title:'CPU / 處理器規格',note:'Processor 類別方塊（CPU／SoC／MCU／FPGA）',cols:[1.9,.9,1.3,2.1,.85,1.15,.95,1.15,2.1],size:9.5,empty:'架構圖中沒有 Processor 類別方塊。',align:[null,null,null,null,'r','r',null,null,null],
-        rows:[['方塊','類型','Vendor','Part number','核心數','時脈','電壓','功耗','連接記憶體'],...a.processors.map(p=>[p.c.name,p.c.type,p.c.vendor||'—',todo(p.c.partNumber),p.c.type==='CPU'?todo(p.cores):String(p.cores??'—'),p.clockMHz?`${n(p.clockMHz)} MHz`:(p.c.type==='CPU'?todo(null):'—'),p.c.voltage||'—',p.c.power||'—',p.memory.join('、')||'—'])]},
+        rows:[['方塊','類型','Vendor','Part number','核心數','時脈','電壓','功耗','連接記憶體'],...a.processors.map(p=>[p.c.name,p.c.type,p.c.vendor||'—',todo(p.c.partNumber),p.c.type==='CPU'?todo(p.cores):String(p.cores??'—'),p.clockMHz?`${n(p.clockMHz)} MHz`:(p.c.type==='CPU'?todo(null):'—'),p.c.voltage||'—',Number.isFinite(p.c.powerW)?`${n(p.c.powerW)} W`:(p.c.power||'—'),p.memory.join('、')||'—'])]},
       {title:'DDR 規格',note:a.ddr.length?`總容量 ${gb(a.totals.ddrGB)}`:'',cols:memCols,size:9.5,rows:memRows(a.ddr),empty:'架構圖中沒有 DDR 方塊。'},
       {title:'記憶體 · 儲存規格（eMMC / Flash / EEPROM）',note:a.storage.length?`總容量 ${gb(a.totals.storageGB)}`:'',cols:memCols,size:9.5,rows:memRows(a.storage),empty:'架構圖中沒有 eMMC／Flash／EEPROM 方塊。'}
     ]);
-    // 3. Range estimate
+    // 3. Power estimate
+    {const pw=a.power,share=v=>pw.typTotal>0&&Number.isFinite(v)?`${n(v/pw.typTotal*100,1)} %`:'—';
+      const cards=[['元件總功耗（典型）',`${n(pw.typTotal)} W`],['峰值',`${n(pw.peakTotal)} W`],[`電源輸入（效率 ${n(pw.efficiency*100,0)} %）`,`${n(pw.inputTyp)} W`],['板面功率密度',`${n(pw.densityWcm2,3)} W/cm²`],['最高板溫（發熱評估）',pw.thermal?`${n(pw.thermal.peakC,1)} °C`:'—']];
+      const head=cards.flatMap(([label,value],i)=>{const x=.45+i*2.5;return [{type:'shape',x,y:1.15,w:2.35,h:.95,fill:'F3F6F9',line:'D5DCE3'},{type:'shape',x:x+.12,y:1.2,w:2.1,h:.3,text:label,size:9.5,color:'5B6876',inset:0,anchor:'ctr'},{type:'shape',x:x+.12,y:1.5,w:2.1,h:.5,text:value,size:18,bold:true,color:i===4&&pw.thermal?'C2410C':'10161E',inset:0,anchor:'ctr'}];});
+      const rows=[['方塊','類別','擺放面','典型 (W)','峰值 (W)','廢熱 (W)','占比','廢熱密度 (W/cm²)'],...pw.rows.map(r=>[r.pa?`${r.c.name}（PA 模型）`:r.c.name,r.c.category,r.side?r.side.toUpperCase():'未擺放',r.typ===null?(r.optional?'—':todo(null)):n(r.typ,3),r.peak===null?'—':n(r.peak,3),r.heat===null?'—':n(r.heat,3),share(r.typ),r.density===null?'—':n(r.density,3)])];
+      const cols=[2.1,1.15,.8,.85,.85,.85,.75,1.35],cat=[['類別','典型 (W)','占比'],...Object.entries(pw.byCategory).filter(([,g])=>g.typ>0).sort((x,y)=>y[1].typ-x[1].typ).map(([k,g])=>[k,n(g.typ,3),share(g.typ)])],catCols=[1.6,1,.95];
+      const pages=paginate(rows,cols,9,4.75);
+      pages.forEach((pg,i)=>{const els=[...head,{type:'table',x:.45,y:2.3,cols,size:9,band:true,rows:pg.rows,heights:pg.heights,align:[null,null,null,'r','r','r','r','r']}];
+        if(i===0){if(cat.length>1){const cp=paginate(cat,catCols,9,3.6)[0];els.push({type:'shape',x:9.3,y:2.3,w:3.55,h:.32,text:'依類別小計',bold:true,size:11,color:'203D55',inset:0,anchor:'ctr'},{type:'table',x:9.3,y:2.68,cols:catCols,size:9,band:true,rows:cp.rows,heights:cp.heights,align:[null,'r','r']});}
+          if(pw.thermal)els.push({type:'shape',x:9.3,y:6.25,w:3.55,h:.7,fill:'FFF1EC',line:'F5C6B5',inset:.1,size:9.5,color:'7C2D12',text:[[{text:'最易發熱：',bold:true},{text:pw.thermal.hottest}],[{text:'由 Placement 3D 發熱評估（板面穩態模型）估算',size:8,color:'9A5A40'}]]});}
+        add(`PRD 分析 · 功耗估算${pages.length>1?` (${i+1}/${pages.length})`:''}`,`典型／峰值功耗取自各方塊「功耗 / POWER」欄位；電源輸入 = 總功耗 ÷ 轉換效率；功率密度以板面積計`,els);});}
+    // 4. Range estimate
     const assumptions=`頻率 ${s.linkBudget.frequencyMHz?n(s.linkBudget.frequencyMHz)+' MHz（手動）':'自動偵測'} · Tx 天線 ${n(set.txAntennaGainDbi)} dBi · Rx 天線 ${n(set.rxAntennaGainDbi)} dBi · Fade margin ${n(set.fadeMarginDb)} dB · BW ${s.linkBudget.bandwidthMHz} MHz · SNR ${s.linkBudget.snrDb} dB`;
     const rangeEls=[{type:'shape',x:.45,y:1.15,w:12.4,h:.72,fill:'F3F6F9',line:'D5DCE3',inset:.12,size:10,color:'1F2933',anchor:'ctr',text:[[{text:'模型：',bold:true},{text:'兩台相同裝置對連，A 的 Tx 路徑 → B 的 Rx 路徑，自由空間視距。'}],[{text:'MAPL = P_tx + G_tx + G_rx − Sensitivity；可用路損 = MAPL − Fade margin；FSPL(dB) = 20·log₁₀(d_km) + 20·log₁₀(f_MHz) + 32.44',color:'5B6876'}]]}];
     const rangeRows=[['TRX · 配對','頻率','EIRP (dBm)','Sensitivity (dBm)','MAPL (dB)','預估距離（含 margin）','理論上限（0 dB margin）','A · Tx 路徑 → B · Rx 路徑'],...a.ranges.map(r=>[`${r.tx.trx}\nTX${r.tx.channel} → RX${r.rx.channel} · ${r.rule}`,r.frequencyMHz?`${n(r.frequencyMHz)} MHz\n${r.source}`:todo(null),n(r.eirp),n(r.rx.value),n(r.mapl),{text:dist(r.rangeKm),bold:true,color:'1F8A70',size:12},dist(r.rangeNoMarginKm),{text:`A：${r.tx.path}\nB：${r.rx.path}`,size:8.5,color:'5B6876'}])];
@@ -260,7 +271,7 @@
     slides.push(null);
 
     // PRD analysis
-    if(P.prd){mark('PRD 分析','產品總覽 · CPU／DDR／儲存規格 · 對連距離預估 · 待補資料');prdSlides(add,P.prd.analyze(),s);}
+    if(P.prd){mark('PRD 分析','產品總覽 · CPU／DDR／儲存規格 · 功耗估算 · 對連距離預估 · 待補資料');prdSlides(add,P.prd.analyze(),s);}
 
     // Architecture
     mark('方塊架構圖','System Architecture · 由第一頁畫布匯出');

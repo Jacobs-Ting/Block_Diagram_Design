@@ -4,6 +4,48 @@
   let yaw=-.55,tilt=1.05,zoom=1,gesture=null,selection=null;
   function node(tag,attrs,text){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
   function project(x,y,z){const b=P.state.board,X=x-b.width/2,Y=y-b.height/2,u=X*Math.cos(yaw)-Y*Math.sin(yaw),v=X*Math.sin(yaw)+Y*Math.cos(yaw);return {x:u,y:v*Math.cos(tilt)-z*Math.sin(tilt),depth:v*Math.sin(tilt)+z*Math.cos(tilt)};}
+  // ---- Heat-up assessment (熱力圖) ----
+  let thermalOn=false,thermalCache=null;
+  function thermalResult(){
+    const s=P.state,key=JSON.stringify([s.board,s.thermal,s.placements.map(p=>[p.componentId,p.x,p.y,p.width,p.height,p.rotation,p.side]),(()=>{const rows=P.linkBudget.evaluate();return s.components.map(c=>{const q=P.componentPower(c,rows);return [c.id,q.heatW,q.peakHeatW,c.heatsinkThetaSa,c.heatsinkThetaCs,c.icThickness];});})()]);
+    if(thermalCache?.key===key)return thermalCache;
+    const previous=thermalCache?.result,result=P.thermal.solve(s,s.thermal,{initial:previous?.T});let image=null;
+    try{const canvas=/jsdom/i.test(navigator.userAgent)?null:document.createElement('canvas'),ctx=canvas?.getContext&&canvas.getContext('2d');
+      if(ctx&&result.totalW>0){canvas.width=result.nx;canvas.height=result.ny;const img=ctx.createImageData(result.nx,result.ny);
+        for(let k=0;k<result.T.length;k++){const [r,g,bl]=P.thermal.tempColor(result.ambientC+result.T[k]);img.data.set([r,g,bl,255],k*4);}
+        ctx.putImageData(img,0,0);image=canvas.toDataURL('image/png');}}catch{image=null;}
+    thermalCache={key,result,image};return thermalCache;
+  }
+  const heatColor=(result,dt)=>{const [r,g,b]=P.thermal.tempColor(result.ambientC+dt);return `rgb(${r},${g},${b})`;};
+  function thermalPanel(){
+    const panel=$('thermal-panel');panel.hidden=!thermalOn;if(!thermalOn){panel.replaceChildren();return;}
+    const {result}=thermalResult(),s=P.state.thermal,el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+    const active=document.activeElement?.closest?.('#thermal-panel')?document.activeElement.name:null;
+    panel.replaceChildren();
+    const head=el('div',undefined,'thermal-head');head.append(el('strong','發熱評估 · 板面溫度分布（穩態）'));
+    const legend=el('div',undefined,'thermal-legend'),bar=el('span',undefined,'thermal-bar');const over=el('span',undefined,'thermal-over');legend.append(el('small',`${P.thermalScale.min} °C`),bar,el('small',`${P.thermalScale.max} °C`),over,el('small',`> ${P.thermalScale.max} °C 超溫`));head.append(legend);panel.append(head);
+    const controls=el('div',undefined,'thermal-controls');
+    for(const [key,label,min,max,step,hint] of [['ambientC','環境溫度 (°C)',-60,150,.5,''],['hConvWm2K','對流係數 h (W/m²K)',1,10000,1,'自然對流約 5–10；風扇強制對流約 25–100'],['kInplaneWmK','板面等效熱傳導 k (W/mK)',.1,2000,1,'多層板含銅約 20–40；FR-4 本體約 0.3'],['emissivity','表面放射率 ε（0＝不計輻射）',0,1,.05,'防焊漆約 0.9；裸銅／金屬約 0.05–0.3']]){
+      const l=el('label',label),i=el('input');i.type='number';i.name=key;i.min=min;i.max=max;i.step=step;i.value=s[key];if(hint)i.title=hint;
+      i.onchange=()=>{const next={...P.state.thermal,[key]:Number(i.value)};if(i.value===''||!P.validThermal(next)){i.value=P.state.thermal[key];return;}P.state.thermal=next;P.notify('thermal-update');};l.append(i);controls.append(l);}
+    const peak=el('label'),box=el('input');box.type='checkbox';box.name='usePeak';box.checked=s.usePeak;box.onchange=()=>{P.state.thermal={...P.state.thermal,usePeak:box.checked};P.notify('thermal-update');};peak.append(box,document.createTextNode(' 使用峰值功耗（最壞情況）'));controls.append(peak);
+    panel.append(controls);
+    if(!P.state.placements.length){panel.append(el('p','尚未擺放任何元件；請先將 IC 放到 Top／Bottom。','thermal-empty'));return;}
+    if(!(result.totalW>0)){panel.append(el('p','已擺放元件都沒有功耗資料。請在 Architecture 選取元件，於 Properties「功耗 / POWER」填入典型功耗 (W)。','thermal-empty'));return;}
+    panel.append(el('p',`總功耗 ${result.totalW.toFixed(2)} W（對流散出 ${result.convectionW.toFixed(2)} W · 輻射散出 ${result.radiationW.toFixed(2)} W${result.heatsinkW>0?` · 散熱片帶走 ${result.heatsinkW.toFixed(2)} W`:''}）· 最高板溫 ${result.peakC.toFixed(1)} °C（溫升 ${result.peakDt.toFixed(1)} °C）· 熱擴散特徵長度約 ${result.spreadingMm.toFixed(0)} mm · 網格 ${result.nx}×${result.ny}${result.converged?'':' · ⚠ 未完全收斂'}`,'thermal-summary'));
+    {const over=result.totalW>result.capacityW,b=P.state.board,need=result.requiredHConv;
+      panel.append(el('p',`散熱能力：${b.width} × ${b.height} mm 電路板（雙面 ${(2*b.width*b.height/100).toFixed(0)} cm²）在目前 h、ε 條件下，即使熱完全均勻擴散，整板維持 ≤ ${result.capacityLimitC} °C 最多約可散 ${result.capacityW.toFixed(1)} W${result.heatsinkG>0?`（含散熱片 ${(result.heatsinkG*(result.capacityLimitC-s.ambientC)).toFixed(1)} W）`:''}；目前總廢熱 ${result.totalW.toFixed(1)} W（${(result.totalW/Math.max(result.capacityW,1e-9)*100).toFixed(0)} %）。${over?`已超過整板散熱上限，無論怎麼擺放都會超溫：需減少功耗、加大板子、加散熱片／導熱至機殼，或提高 h（整板均溫下，對流係數 h 至少需約 ${need.toFixed(0)} W/m²K，已扣除輻射）。`:'整板總量在範圍內；若仍有局部超溫，代表熱太集中，可分散高功耗元件或加強局部散熱。'}`,over?'thermal-capacity over':'thermal-capacity'));}
+    if(result.overheated){const hot=result.parts.filter(p=>p.power>0&&p.tMax>P.thermalScale.max).slice(0,4).map(p=>`${p.name}（${p.power.toFixed(1)} W，${p.density.toFixed(1)} W/cm²）`).join('、');
+      panel.append(el('p',`⚠ 超過 ${P.thermalScale.max} °C（色階上限，以紫紅色標示）：只靠電路板自然散熱無法帶走這些熱量。高溫元件：${hot||'—'}。實際設計需加散熱片、導熱墊／銅塊導熱至機殼、熱過孔或風扇；可先將 h 調到 25–100（強制風冷）評估。功率密度超過約 1 W/cm² 的元件通常需要額外散熱。`,'thermal-warning'));}
+    const table=el('table'),hr=el('tr');['排名','元件','面','散熱片','功耗 (W)','功率密度 (W/cm²)','元件下方最高溫 (°C)','平均溫 (°C)'].forEach(h=>hr.append(el('th',h)));const thead=el('thead');thead.append(hr);table.append(thead);const tb=el('tbody');
+    result.parts.filter(p=>p.power>0||p.missing).forEach((p,i)=>{const tr=el('tr');if(i===0&&p.power>0)tr.className='thermal-hottest';const sw=el('span',undefined,'thermal-swatch');sw.style.background=heatColor(result,p.dtMax);const name=el('td');name.append(sw,document.createTextNode(p.name));
+      const sel=el('button','顯示');sel.className='thermal-select';sel.onclick=()=>P.placement.select(p.id);name.append(sel);
+      tr.append(el('td',String(i+1)),name,el('td',p.side.toUpperCase()),el('td',p.heatsink?`θ ${(p.heatsink.thetaSa+(p.heatsink.thetaCs||0)).toFixed(1)} °C/W · ${p.heatsink.heatW.toFixed(2)} W`:'—'),el('td',p.missing?'未填':p.power.toFixed(2)),el('td',p.density.toFixed(3)),el('td',p.tMax.toFixed(1)),el('td',p.tAvg.toFixed(1)));tb.append(tr);});
+    table.append(tb);const wrap=el('div',undefined,'budget-table-wrap');wrap.append(table);panel.append(wrap);
+    const unpowered=result.parts.filter(p=>p.missing).length;
+    panel.append(el('p',`模型：電路板視為薄板（板厚內溫度一致），以等效熱傳導 k 在板面擴散，兩面以對流 h 與輻射 εσ(T⁴−Tₐ⁴) 散熱至環境，元件本體的上表面與四周側面也計入散熱面積，板邊絕熱；元件功耗均勻注入其佔位。有設定散熱片的元件，另經熱阻 θcs + θsa 直接散熱至環境（溫度以元件下方板溫計，未含 θJC）。未計入經鎖孔導熱至機殼。結果為「板面溫度」，用於比較哪顆元件最容易發熱，不含封裝熱阻 θJC、機殼、輻射與實際風道。${unpowered?` 有 ${unpowered} 顆元件未填功耗，視為 0 W。`:''}`,'thermal-note'));
+    if(active)panel.querySelector(`[name="${active}"]`)?.focus();
+  }
   function render(selected=selection){
     selection=selected;svg.replaceChildren();const faces=[],bottomFaces=[],boardFaces=[],points=[],b=P.state.board;
     function box(x,y,w,h,z,height,color,id,label,isPad=false,mount='top'){
@@ -76,7 +118,11 @@
         cylinder(cx,cy,c.padDiameter*.45,mount==='bottom'?-c.icThickness-.01:b.thickness+.01,c.icThickness,'#8f9ba7',c.id,label,mount);continue;}
       const geometry=P.icGeometry(c),body=P.icRect(geometry.body,c,p.rotation),label=`${c.name}\n${c.icPackage==='Custom'?(c.packageSpec||'自訂'):c.icPackage}${['SOT','TQFP'].includes(c.icPackage)?' · '+c.icPinCount+' pins':''}\n${c.icWidth} × ${c.icHeight} × ${c.icThickness} mm`;
       const mount=p.side||'top',z=mount==='bottom'?-c.icThickness:b.thickness;
-      box(p.x+body.x,p.y+body.y,body.w,body.h,z,c.icThickness,'#111111',c.id,label,false,mount);
+      const heat=thermalOn?thermalResult():null,partHeat=heat?.result.totalW>0?heat.result.parts.find(x=>x.id===c.id):null;
+      box(p.x+body.x,p.y+body.y,body.w,body.h,z,c.icThickness,partHeat?heatColor(heat.result,partHeat.dtMax):'#111111',c.id,partHeat?`${label}\n發熱評估：${partHeat.tMax.toFixed(1)} °C · ${partHeat.power.toFixed(2)} W`:label,false,mount);
+      if(P.hasHeatsink(c)){const base=Math.min(1,c.heatsinkHeightMm*.2),finH=c.heatsinkHeightMm-base,fins=Math.max(3,Math.round(body.w/1.6)),pitch=body.w/fins,t=Math.min(.5,pitch*.45),hsLabel=`${c.name} 散熱片\nθsa ${c.heatsinkThetaSa} °C/W · θcs ${c.heatsinkThetaCs} °C/W · 高 ${c.heatsinkHeightMm} mm`;
+        const zb=mount==='bottom'?z-base:z+c.icThickness;box(p.x+body.x,p.y+body.y,body.w,body.h,zb,base,'#aeb8c3',c.id,hsLabel,true,mount);
+        for(let k=0;k<fins;k++){const fx=p.x+body.x+k*pitch+(pitch-t)/2;box(fx,p.y+body.y,t,body.h,mount==='bottom'?zb-finH:zb+base,finH,'#c9d1da',c.id,hsLabel,true,mount);}}
       geometry.pads.forEach((pad,index)=>{const r=P.icRect(pad,c,p.rotation);const leadHeight=Math.min(.25,c.icThickness*.35);box(p.x+r.x,p.y+r.y,r.w,r.h,mount==='bottom'?-leadHeight:b.thickness,leadHeight,'#bbc3cc',c.id,`${c.name} · ${c.icPackage} lead ${index+1}`,true,mount);});
     }
     if($('show-ratsnest').checked)for(const e of P.state.connections){const a=P.state.placements.find(p=>p.componentId===e.source.componentId),c=P.state.placements.find(p=>p.componentId===e.target.componentId);if(!a||!c)continue;const sa=P.placement.size(a),sc=P.placement.size(c),v=project(a.x+sa.w/2,a.y+sa.h/2,a.side==='bottom'?-P.component(a.componentId).icThickness-.1:b.thickness+P.component(a.componentId).icThickness+.1),w=project(c.x+sc.w/2,c.y+sc.h/2,c.side==='bottom'?-P.component(c.componentId).icThickness-.1:b.thickness+P.component(c.componentId).icThickness+.1);((a.side||'top')==='bottom'&&(c.side||'top')==='bottom'?bottomFaces:faces).push({depth:(v.depth+w.depth)/2,node:node('line',{x1:v.x,y1:v.y,x2:w.x,y2:w.y,stroke:P.interfaceColors[e.interfaceType]||'#ccc','stroke-width':.25,'stroke-dasharray':'1 1','pointer-events':'none'})});}
@@ -88,6 +134,11 @@
       const layer=node('g',{'data-layer':name});
       items.sort((a,b)=>a.depth-b.depth);for(const f of items)layer.append(f.node);
       svg.append(layer);
+      if(name==='board'&&thermalOn){
+        const {result,image}=thermalResult();
+        if(image&&result.totalW>0){const z=above?b.thickness+.02:-.02,o=project(0,0,z),ex=project(1,0,z),ey=project(0,1,z);
+          svg.append(node('image',{href:image,x:0,y:0,width:b.width,height:b.height,preserveAspectRatio:'none',opacity:.9,'pointer-events':'none','data-layer':'thermal-map',transform:`matrix(${ex.x-o.x} ${ex.y-o.y} ${ey.x-o.x} ${ey.y-o.y} ${o.x} ${o.y})`,style:'image-rendering:auto'}));}
+      }
       if(name==='board'){
         const keepouts=node('g',{'data-layer':'keepouts','pointer-events':'none'}),face=above?'top':'bottom',z=above?b.thickness+.03:-.03;
         for(const placement of P.state.placements)for(const area of P.boardRules.zones(placement,P.component(placement.componentId)).filter(a=>a.side===face)){
@@ -98,6 +149,10 @@
       }
 
     }
+    if(thermalOn){const {result}=thermalResult(),face=Math.cos(tilt)>=0?'top':'bottom',labels=node('g',{'data-layer':'thermal-labels','pointer-events':'none'});
+      if(result.totalW>0)result.parts.filter(p=>p.power>0&&p.side===face).forEach((p,i)=>{const c=P.component(p.id),h=(c?.icThickness||1)+.6,q=project(p.x,p.y,face==='top'?b.thickness+h:-h),over=p.tMax>P.thermalScale.max,txt=`${p.tMax.toFixed(1)}°C${over?' 超溫':''}`,w=txt.length*.95+1.2;
+        labels.append(node('rect',{x:q.x-w/2,y:q.y-1.5,width:w,height:2.1,rx:.5,fill:over?'#a21caf':i===0?'#b4231d':'#10161ecc',stroke:'#fff','stroke-width':.08}),node('text',{x:q.x,y:q.y,'text-anchor':'middle','font-size':1.45,'font-weight':700,fill:'#fff'},txt));});
+      if(labels.childNodes.length)svg.append(labels);}
     const minX=Math.min(...points.map(p=>p.x)),maxX=Math.max(...points.map(p=>p.x)),minY=Math.min(...points.map(p=>p.y)),maxY=Math.max(...points.map(p=>p.y)),w=(maxX-minX+14)/zoom,h=(maxY-minY+14)/zoom;
     svg.setAttribute('viewBox',`${(minX+maxX-w)/2} ${(minY+maxY-h)/2} ${w} ${h}`);
   }
@@ -105,12 +160,13 @@
   $('view-3d').onclick=()=>view(true);$('view-top').onclick=()=>view(false);
   $('look-bottom').onclick=()=>{tilt=Math.PI-1.05;view(true);};
   $('reset-3d').onclick=()=>{yaw=-.55;tilt=1.05;zoom=1;render();};
+  $('thermal-toggle').onclick=()=>{thermalOn=!thermalOn;$('thermal-toggle').setAttribute('aria-pressed',String(thermalOn));$('thermal-toggle').textContent=thermalOn?'關閉發熱評估':'啟動發熱評估';if(thermalOn)view(true);else render();thermalPanel();};
   svg.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();gesture={x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,id:e.target.closest('[data-component]')?.dataset.component};svg.setPointerCapture?.(e.pointerId);svg.focus();});
   svg.addEventListener('pointermove',e=>{if(!gesture)return;yaw+=(e.clientX-gesture.x)*.01;tilt=Math.max(-Math.PI,Math.min(Math.PI,tilt+(e.clientY-gesture.y)*.01));gesture.x=e.clientX;gesture.y=e.clientY;render();});
   svg.addEventListener('pointerup',e=>{const g=gesture;gesture=null;if(g&&Math.hypot(e.clientX-g.startX,e.clientY-g.startY)<4&&g.id)P.placement.select(g.id);});
   for(const event of ['pointercancel','lostpointercapture'])svg.addEventListener(event,()=>gesture=null);
   svg.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.4,Math.min(4,zoom*Math.exp(-e.deltaY*.001)));render();},{passive:false});
   svg.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-','='].includes(e.key))return;e.preventDefault();if(e.key==='ArrowLeft')yaw-=.1;if(e.key==='ArrowRight')yaw+=.1;if(e.key==='ArrowUp')tilt=Math.min(Math.PI,tilt+.1);if(e.key==='ArrowDown')tilt=Math.max(-Math.PI,tilt-.1);if(e.key==='+'||e.key==='=')zoom=Math.min(4,zoom*1.1);if(e.key==='-')zoom=Math.max(.4,zoom/1.1);render();});
-  P.subscribe(({type})=>{if(['tab','clear','project-load','remove'].includes(type))gesture=null;});
-  P.pcb3d={render,project};
+  P.subscribe(({type})=>{if(['tab','clear','project-load','remove'].includes(type))gesture=null;if(thermalOn&&P.ui.tab==='placement'&&!['selection','tab','warning','mode'].includes(type)){render();thermalPanel();}});
+  P.pcb3d={render,project,thermal:()=>thermalOn?thermalResult().result:null,thermalPanel};
 })(window.Planner);

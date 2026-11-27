@@ -1,7 +1,9 @@
 (function(P){
   'use strict';
   const demo=[['CPU',60,160,'NXP','i.MX 8M Plus'],['DDR',60,360,'Micron','DDR4 memory'],['FPGA',60,580,'AMD','Artix-7'],['SDR',330,160,'','SDR baseband'],['RF Transceiver',600,160,'Analog Devices','ADRV9002'],['PA',870,160,'','RF power amplifier'],['Antenna',1140,160,'','3.5 GHz antenna'],['Clock Generator',330,360,'Skyworks','Si5341'],['LNA',600,360,'','Low-noise amplifier'],['RF Switch',870,360,'','RF front end'],['Filter',1140,360,'','RF band-pass filter'],['PMIC',330,580,'','Power management'],['Ethernet PHY',600,580,'TI','DP83867'],['GNSS Receiver',870,580,'u-blox','ZED-F9P'],['GNSS Antenna',1140,580,'','Active GNSS antenna']];
-  const blocks={};demo.forEach(([name,x,y,vendor,partNumber])=>blocks[name]=P.addComponent(name,x,y,{vendor,partNumber}));
+  // Illustrative demo power values (W, typical / peak) for the heat-map and PRD power estimate.
+  const demoPower={CPU:[3,5],DDR:[.6,1.2],FPGA:[2,3.5],SDR:[1.5,2.2],'RF Transceiver':[2,3],PA:[4,8],'Clock Generator':[.4,.5],LNA:[.1,.12],'RF Switch':[.01,.02],PMIC:[.8,1.5],'Ethernet PHY':[.5,.7],'GNSS Receiver':[.15,.2]};
+  const blocks={};demo.forEach(([name,x,y,vendor,partNumber])=>blocks[name]=P.addComponent(name,x,y,{vendor,partNumber,...(demoPower[name]?{powerW:demoPower[name][0],powerMaxW:demoPower[name][1]}:{})}));
   function endpoint(name,anchor,portId=null){return{componentId:blocks[name].id,portId,anchor};}
   function link(a,b,sideA,sideB,type,label){P.addConnection(endpoint(a,sideA),endpoint(b,sideB),{interfaceType:type,label});}
   link('CPU','DDR','bottom','top','Digital','DDR4');

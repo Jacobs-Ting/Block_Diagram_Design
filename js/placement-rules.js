@@ -24,6 +24,16 @@
     for(const y of ys)for(const x of xs){const q={...p,x,y};if(!valid(q,state))return q;}return null;
   }
   P.boardRules={size,rect,zones,conflict,valid,all,findSpace};
-  P.componentExtraDefaults={keepOutSame:false,keepOutOpposite:false,keepOutMargin:1,cpuCores:null,cpuClockMHz:null,memoryCapacity:null,memoryUnit:'GB'};
-  P.validComponentExtras=c=>typeof c.keepOutSame==='boolean'&&typeof c.keepOutOpposite==='boolean'&&Number.isFinite(c.keepOutMargin)&&c.keepOutMargin>=0&&c.keepOutMargin<=1000&&(c.cpuCores===null||Number.isInteger(c.cpuCores)&&c.cpuCores>=1&&c.cpuCores<=1024)&&(c.cpuClockMHz===null||Number.isFinite(c.cpuClockMHz)&&c.cpuClockMHz>0&&c.cpuClockMHz<=100000)&&(c.memoryCapacity===null||Number.isFinite(c.memoryCapacity)&&c.memoryCapacity>0&&c.memoryCapacity<=1e9)&&['Mb','Gb','MB','GB','TB'].includes(c.memoryUnit)&&(!P.isScrewHole?.(c)||P.validScrewHole(c));
+  P.componentExtraDefaults={keepOutSame:false,keepOutOpposite:false,keepOutMargin:1,cpuCores:null,cpuClockMHz:null,memoryCapacity:null,memoryUnit:'GB',powerW:null,powerMaxW:null,heatsinkThetaSa:null,heatsinkThetaCs:.5,heatsinkHeightMm:8};
+  // Power: typical (powerW) and optional peak (powerMaxW) dissipation in watts.
+  // Heat sink: sink-to-ambient θsa (null = none), interface θcs and fin height, all per component.
+  P.heatsinkPresets=[['none','無散熱片',null,8],['small','小型散熱片 15×15×10 mm（自然對流）',25,10],['medium','中型散熱片 30×30×10 mm（自然對流）',12,10],['large','大型鰭片 40×40×15 mm（自然對流）',6,15],['fan','散熱片＋風扇 40×40 mm',2.5,20]];
+  P.validHeatsink=c=>(c.heatsinkThetaSa===null||Number.isFinite(c.heatsinkThetaSa)&&c.heatsinkThetaSa>=.05&&c.heatsinkThetaSa<=200)&&Number.isFinite(c.heatsinkThetaCs)&&c.heatsinkThetaCs>=0&&c.heatsinkThetaCs<=50&&Number.isFinite(c.heatsinkHeightMm)&&c.heatsinkHeightMm>=.5&&c.heatsinkHeightMm<=100;
+  P.hasHeatsink=c=>!!c&&Number.isFinite(c.heatsinkThetaSa)&&c.heatsinkThetaSa>0&&!P.isScrewHole?.(c)&&!P.rfConnectorKind?.(c);
+  P.validPower=c=>[c.powerW,c.powerMaxW].every(v=>v===null||Number.isFinite(v)&&v>=0&&v<=1000)&&!(c.powerW!==null&&c.powerMaxW!==null&&c.powerMaxW<c.powerW);
+  // Parse a legacy free-text power value such as "3 W", "500 mW" or "1.2W" into watts.
+  P.parsePowerW=text=>{const m=String(text??'').match(/(\d+(?:\.\d+)?)\s*(mW|W|kW)\b/i);if(!m)return null;const v=Number(m[1]),u=m[2].toLowerCase();return u==='mw'?v/1000:u==='kw'?v*1000:v;};
+  // Parts that dissipate no meaningful power on their own (no open item when left blank).
+  P.powerOptional=c=>!!c&&(c.category==='Mechanical'||c.category==='Connector'||P.isPassive?.(c)||['Antenna','GNSS Antenna','Filter','Duplexer','Balun'].includes(c.type));
+  P.validComponentExtras=c=>typeof c.keepOutSame==='boolean'&&typeof c.keepOutOpposite==='boolean'&&Number.isFinite(c.keepOutMargin)&&c.keepOutMargin>=0&&c.keepOutMargin<=1000&&(c.cpuCores===null||Number.isInteger(c.cpuCores)&&c.cpuCores>=1&&c.cpuCores<=1024)&&(c.cpuClockMHz===null||Number.isFinite(c.cpuClockMHz)&&c.cpuClockMHz>0&&c.cpuClockMHz<=100000)&&(c.memoryCapacity===null||Number.isFinite(c.memoryCapacity)&&c.memoryCapacity>0&&c.memoryCapacity<=1e9)&&['Mb','Gb','MB','GB','TB'].includes(c.memoryUnit)&&P.validPower(c)&&P.validHeatsink(c)&&(!P.isScrewHole?.(c)||P.validScrewHole(c));
 })(window.Planner);

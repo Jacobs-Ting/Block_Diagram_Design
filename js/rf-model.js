@@ -7,7 +7,7 @@
   P.rfFields=c=>P.isTrx(c)?[
     ['txChannels','Tx 路數',1,4,1],['rxChannels','Rx 路數',1,4,1],
     ['txPower','Tx DA Power (dBm)',-100,100,.1],['rxGain','Rx LNA Gain (dB)',-100,100,.1],['rxNf','Rx LNA NF (dB)',0,100,.1]
-  ]:c.type==='PA'?[['rfGain','Gain (dB)',-100,100,.1],['p1db','Output P1dB (dBm)',-100,100,.1]]:
+  ]:c.type==='PA'?[['rfGain','Gain (dB)',-100,100,.1],['p1db','Output P1dB (dBm)',-100,100,.1],['paVcc','Vcc (V)',0,100,.01],['paIqmA','靜態電流 Iq (mA)',0,100000,.1],['paIccmA','工作電流 Icc @ 輸出 (mA，選填)',0,100000,.1]]:
     c.type==='LNA'?[['rfGain','Gain (dB)',-100,100,.1],['rfNf','NF (dB)',0,100,.1]]:
     c.type==='RF Switch'?[['rfPortCount','RF 分支 Port 數量',1,32,1]]:['Filter','Duplexer','Balun','SMA Edge Mount','IPEX'].includes(c.type)?[['rfLoss','Loss (dB)',0,100,.1],['maxInput','Max Input Level (dBm)',-100,100,.1]]:[];
   P.rfDefaults=c=>Object.fromEntries(P.rfFields(c).map(([k])=>[k,k==='rfPortCount'?2:['txChannels','rxChannels'].includes(k)?1:null]));

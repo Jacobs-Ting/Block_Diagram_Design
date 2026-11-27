@@ -17,9 +17,12 @@
     raw.linkBudget.frequencyMHz=raw.linkBudget.frequencyMHz??raw.prd?.frequencyMHz??null;if(raw.prd&&typeof raw.prd==='object')delete raw.prd.frequencyMHz;
     if(raw.linkBudget.frequencyMHz!==null&&!(Number.isFinite(raw.linkBudget.frequencyMHz)&&raw.linkBudget.frequencyMHz>=0.001&&raw.linkBudget.frequencyMHz<=1e6))throw new Error('Link Budget 工作頻率須為 0.001–1,000,000 MHz。');
     if(!Number.isFinite(raw.linkBudget.bandwidthMHz)||raw.linkBudget.bandwidthMHz<=0||raw.linkBudget.bandwidthMHz>100000||!Number.isFinite(raw.linkBudget.snrDb)||raw.linkBudget.snrDb< -100||raw.linkBudget.snrDb>100)throw new Error('Link Budget 頻寬或 SNR 無效。');
-    raw.prd={txAntennaGainDbi:0,rxAntennaGainDbi:0,fadeMarginDb:10,...(raw.prd&&typeof raw.prd==='object'?raw.prd:{})};
-    if(P.validPrd&&!P.validPrd(raw.prd))throw new Error('PRD 天線增益或 Fade margin 無效。');
+    raw.thermal={...(P.thermalDefaults||{ambientC:25,hConvWm2K:10,kInplaneWmK:30,emissivity:.9,usePeak:false}),...(raw.thermal&&typeof raw.thermal==='object'?raw.thermal:{})};
+    if(P.validThermal&&!P.validThermal(raw.thermal))throw new Error('發熱評估參數無效（環境溫度 −60～150 °C、h 1～10000 W/m²K、k 0.1～2000 W/mK、放射率 0～1）。');
+    raw.prd={txAntennaGainDbi:0,rxAntennaGainDbi:0,fadeMarginDb:10,powerEfficiencyPct:85,...(raw.prd&&typeof raw.prd==='object'?raw.prd:{})};
+    if(P.validPrd&&!P.validPrd(raw.prd))throw new Error('PRD 天線增益、Fade margin 或電源轉換效率無效。');
     raw.components.forEach(c=>{for(const [k,v] of Object.entries(P.rfDefaults(c)))if(c[k]===undefined)c[k]=v;if(!P.validRf(c,c))throw new Error('RF 元件參數無效。');});
+    raw.components.forEach(c=>{if(c.powerW===undefined)c.powerW=P.parsePowerW(c.power);});
     raw.components.forEach(c=>{for(const [key,value] of Object.entries(P.componentExtraDefaults))if(c[key]===undefined)c[key]=value;if(!P.validComponentExtras(c))throw new Error('Keep Out、CPU 或記憶體規格無效。');});
     const componentIds=new Set(raw.components.map(c=>c.id));
     raw.ports.forEach(port=>{claim(port);if(!P.validRfPort(port))throw new Error('RF Port Loss／Max Level 無效。');if(!componentIds.has(port.componentId)||!P.sides.includes(port.side)||!P.interfaces.includes(port.type))throw new Error('Port 參照或類型無效。');});
@@ -41,7 +44,7 @@
   }
   function load(raw){
     const data=validate(clone(raw));P.setMode('select');P.select(null);
-    for(const key of ['project','workspace','appearance','board','linkBudget','prd','components','ports','connections','lines','textBoxes','placements','zones','rules'])P.state[key]=data[key]??P.state[key];
+    for(const key of ['project','workspace','appearance','board','linkBudget','prd','thermal','components','ports','connections','lines','textBoxes','placements','zones','rules'])P.state[key]=data[key]??P.state[key];
     P.ui.warning='';P.notify('project-load');return true;
   }
   function filename(extension){const safe=(P.state.project.name||'stratum-project').replace(/[\\/:*?"<>|]+/g,'-').trim()||'stratum-project';return `${safe}.${extension}`;}
