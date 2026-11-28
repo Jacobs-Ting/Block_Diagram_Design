@@ -119,7 +119,21 @@
       if(paModel){panel.append(text('p','inspector-note',`由 PA 模型自動計算：DC 功耗 ${paModel.pdcW.toFixed(3)} W（PRD 電源預算）、廢熱 ${paModel.heatW.toFixed(3)} W（發熱評估）。清除 Vcc 或電流即可改回手動功耗。`));}else
       panel.append(pw,text('p','inspector-note',P.powerOptional(c)?'被動／機構／連接器類元件通常可留空（視為 0 W）。':'典型功耗用於 PRD 功耗估算與 3D 發熱評估；峰值可選填，用於最壞情況電源預算。'+(c.power&&c.powerW===null?` 原 Power 文字：「${c.power}」`:'')));
     }
-    if(!P.isScrewHole(c)&&!P.rfConnectorKind?.(c)){
+    if(P.isShield(c)){
+      panel.append(text('h3','section-title','屏蔽罩 / SHIELDING'));
+      field(panel,'型式',c.shieldStyle,value=>{P.update(c.id,{shieldStyle:value,packageSpec:value==='two'?'RF 屏蔽罩（兩件式：框架＋上蓋）':'RF 屏蔽罩（一件式）'},'ic-size');render();},{name:'shieldStyle',commit:true,choices:[['one','一件式（衝壓屏蔽罩）'],['two','兩件式（框架 Frame ＋ 可拆上蓋 Lid）']]});
+      const preset=P.shieldSizes.find(([,,w,l,h])=>w===c.icWidth&&l===c.icHeight&&h===c.icThickness)?.[0]??'custom';
+      field(panel,'尺寸',preset,value=>{const s=P.shieldSizes.find(x=>x[0]===value);if(s&&!P.update(c.id,{icWidth:s[2],icHeight:s[3],icThickness:s[4]},'ic-size'))P.warn('此尺寸無法放在目前位置（超出板邊或違反 Keep Out），請先調整擺放位置。');render();},{name:'shieldSize',commit:true,choices:[...P.shieldSizes.map(([k,label])=>[k,label]),...(preset==='custom'?[['custom',`自訂 ${c.icWidth} × ${c.icHeight} × ${c.icThickness} mm`]]:[])]});
+      const see=document.createElement('label');see.className='field';const box=document.createElement('input');box.type='checkbox';box.name='shieldSeeThrough';box.checked=c.shieldSeeThrough;box.style.width='auto';box.onchange=()=>{P.update(c.id,{shieldSeeThrough:box.checked},'ic-size');};see.append(box,document.createTextNode(' 透視上蓋（2D／3D 半透明顯示內部元件）'));panel.append(see);
+      const r=P.shieldRules,chk=P.shieldCheck().shields.find(e=>e.shieldId===c.id);
+      panel.append(text('p','inspector-note',`內部淨高 ${Math.max(0,c.icThickness-r.lid-r.lidClearance).toFixed(2)} mm（外高 − 上蓋 ${r.lid} − 間隙 ${r.lidClearance} mm）；元件須距牆 ≥ ${r.sideClearance} mm（牆厚 ${r.wall} mm）。完全位於罩內的元件不算重疊；跨越牆面或過高的元件會在 Placement 與 PRD 提示。可在下方「IC 長／寬／高」自訂尺寸。${chk?` 目前罩內 ${chk.enclosed.length} 顆元件${chk.enclosed.length?`：${chk.enclosed.join('、')}`:''}。`:''}`));
+    }
+    if(P.ioVariants[c.type]){
+      panel.append(text('h3','section-title','機構件規格 / I/O'));
+      field(panel,'接口規格',P.ioVariant(c)[0],value=>{const d=P.ioVariantDefaults(c.type,value);if(!P.update(c.id,{connectorVariant:d.connectorVariant,packageSpec:d.packageSpec,icWidth:d.icWidth,icHeight:d.icHeight,icThickness:d.icThickness,keepOutOpposite:d.keepOutOpposite},'ic-size'))P.warn('此規格的尺寸無法放在目前位置（超出板邊或違反 Keep Out），請先調整擺放位置。');render();},{name:'connectorVariant',commit:true,choices:P.ioVariants[c.type].map(([k,label,w,l,h])=>[k,`${label}（${w} × ${l} × ${h} mm）`])});
+      panel.append(text('p','inspector-note',`切換規格會套用常見外形尺寸（規劃值，請依料號 datasheet 調整下方 IC 長／寬／高）。${P.isEdgeMount(c)?'此接口須貼齊板邊、開口朝外：在 Placement 以旋轉決定開口方向（0° 上、90° 右、180° 下、270° 左），選取後可按「貼齊最近板邊」。':'旋轉決定插卡方向（開口朝向 0° 上、90° 右、180° 下、270° 左）。'}`));
+    }
+    if(!P.isScrewHole(c)&&!P.rfConnectorKind?.(c)&&!P.ioVariants[c.type]){
       panel.append(text('h3','section-title','散熱片 / HEAT SINK'));
       const preset=P.heatsinkPresets.find(([,, th,h])=>th===c.heatsinkThetaSa&&(th===null||h===c.heatsinkHeightMm))?.[0]??(c.heatsinkThetaSa===null?'none':'custom');
       field(panel,'散熱方案',preset,value=>{const p=P.heatsinkPresets.find(x=>x[0]===value);if(p)P.update(c.id,{heatsinkThetaSa:p[2],heatsinkHeightMm:p[3]},'thermal-update');render();},{name:'heatsinkPreset',commit:true,choices:[...P.heatsinkPresets.map(([k,label,th])=>[k,th===null?label:`${label} · θsa ≈ ${th} °C/W`]),...(preset==='custom'?[['custom','自訂']]:[])]});

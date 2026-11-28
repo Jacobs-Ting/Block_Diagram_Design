@@ -29,11 +29,27 @@
   // Heat sink: sink-to-ambient θsa (null = none), interface θcs and fin height, all per component.
   P.heatsinkPresets=[['none','無散熱片',null,8],['small','小型散熱片 15×15×10 mm（自然對流）',25,10],['medium','中型散熱片 30×30×10 mm（自然對流）',12,10],['large','大型鰭片 40×40×15 mm（自然對流）',6,15],['fan','散熱片＋風扇 40×40 mm',2.5,20]];
   P.validHeatsink=c=>(c.heatsinkThetaSa===null||Number.isFinite(c.heatsinkThetaSa)&&c.heatsinkThetaSa>=.05&&c.heatsinkThetaSa<=200)&&Number.isFinite(c.heatsinkThetaCs)&&c.heatsinkThetaCs>=0&&c.heatsinkThetaCs<=50&&Number.isFinite(c.heatsinkHeightMm)&&c.heatsinkHeightMm>=.5&&c.heatsinkHeightMm<=100;
-  P.hasHeatsink=c=>!!c&&Number.isFinite(c.heatsinkThetaSa)&&c.heatsinkThetaSa>0&&!P.isScrewHole?.(c)&&!P.rfConnectorKind?.(c);
+  P.hasHeatsink=c=>!!c&&Number.isFinite(c.heatsinkThetaSa)&&c.heatsinkThetaSa>0&&!P.isScrewHole?.(c)&&!P.rfConnectorKind?.(c)&&!P.ioKind?.(c);
   P.validPower=c=>[c.powerW,c.powerMaxW].every(v=>v===null||Number.isFinite(v)&&v>=0&&v<=1000)&&!(c.powerW!==null&&c.powerMaxW!==null&&c.powerMaxW<c.powerW);
   // Parse a legacy free-text power value such as "3 W", "500 mW" or "1.2W" into watts.
   P.parsePowerW=text=>{const m=String(text??'').match(/(\d+(?:\.\d+)?)\s*(mW|W|kW)\b/i);if(!m)return null;const v=Number(m[1]),u=m[2].toLowerCase();return u==='mw'?v/1000:u==='kw'?v*1000:v;};
   // Parts that dissipate no meaningful power on their own (no open item when left blank).
   P.powerOptional=c=>!!c&&(c.category==='Mechanical'||c.category==='Connector'||P.isPassive?.(c)||['Antenna','GNSS Antenna','Filter','Duplexer','Balun'].includes(c.type));
-  P.validComponentExtras=c=>typeof c.keepOutSame==='boolean'&&typeof c.keepOutOpposite==='boolean'&&Number.isFinite(c.keepOutMargin)&&c.keepOutMargin>=0&&c.keepOutMargin<=1000&&(c.cpuCores===null||Number.isInteger(c.cpuCores)&&c.cpuCores>=1&&c.cpuCores<=1024)&&(c.cpuClockMHz===null||Number.isFinite(c.cpuClockMHz)&&c.cpuClockMHz>0&&c.cpuClockMHz<=100000)&&(c.memoryCapacity===null||Number.isFinite(c.memoryCapacity)&&c.memoryCapacity>0&&c.memoryCapacity<=1e9)&&['Mb','Gb','MB','GB','TB'].includes(c.memoryUnit)&&P.validPower(c)&&P.validHeatsink(c)&&(!P.isScrewHole?.(c)||P.validScrewHole(c));
+  P.validComponentExtras=c=>typeof c.keepOutSame==='boolean'&&typeof c.keepOutOpposite==='boolean'&&Number.isFinite(c.keepOutMargin)&&c.keepOutMargin>=0&&c.keepOutMargin<=1000&&(c.cpuCores===null||Number.isInteger(c.cpuCores)&&c.cpuCores>=1&&c.cpuCores<=1024)&&(c.cpuClockMHz===null||Number.isFinite(c.cpuClockMHz)&&c.cpuClockMHz>0&&c.cpuClockMHz<=100000)&&(c.memoryCapacity===null||Number.isFinite(c.memoryCapacity)&&c.memoryCapacity>0&&c.memoryCapacity<=1e9)&&['Mb','Gb','MB','GB','TB'].includes(c.memoryUnit)&&P.validPower(c)&&P.validHeatsink(c)&&(!P.isShield?.(c)||P.validShield(c))&&(!P.ioVariants?.[c.type]||(P.ioVariants[c.type].some(v=>v[0]===c.connectorVariant)))&&(!P.isScrewHole?.(c)||P.validScrewHole(c));
+  // Shield-can enclosure check: a same-side part overlapping a shield must sit fully inside its inner area
+  // (wall + side clearance) and be low enough to clear the lid. Parts inside do not count as collisions.
+  P.shieldCheck=(state=P.state)=>{
+    const comp=id=>state.components.find(c=>c.id===id),rect=p=>{const w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;return {x:p.x,y:p.y,w,h};};
+    const result=[],inside=new Set();
+    for(const sp of state.placements){const sc=comp(sp.componentId);if(!P.isShield?.(sc))continue;
+      const r=rect(sp),{wall,lid,sideClearance,lidClearance}=P.shieldRules,inset=wall+sideClearance,inner={x:r.x+inset,y:r.y+inset,w:r.w-2*inset,h:r.h-2*inset},clear=sc.icThickness-lid-lidClearance;
+      const entry={shieldId:sc.id,name:sc.name,innerHeight:clear,enclosed:[],straddle:[],tooTall:[]};
+      for(const p of state.placements){if(p===sp||(p.side||'top')!==(sp.side||'top'))continue;const c=comp(p.componentId);if(!c||P.isShield(c))continue;const q=rect(p);
+        const overlap=q.x<r.x+r.w&&q.x+q.w>r.x&&q.y<r.y+r.h&&q.y+q.h>r.y;if(!overlap)continue;
+        const within=q.x>=inner.x-1e-9&&q.y>=inner.y-1e-9&&q.x+q.w<=inner.x+inner.w+1e-9&&q.y+q.h<=inner.y+inner.h+1e-9;
+        const height=(c.icThickness||0)+(P.hasHeatsink?.(c)?c.heatsinkHeightMm:0);
+        if(!within)entry.straddle.push(c.name);else{entry.enclosed.push(c.name);inside.add(`${sc.id}|${c.id}`);if(height>clear+1e-9)entry.tooTall.push(`${c.name}（${height} mm > ${Math.max(0,clear).toFixed(2)} mm）`);}}
+      result.push(entry);}
+    return {shields:result,isInside:(shieldId,id)=>inside.has(`${shieldId}|${id}`),issues:result.flatMap(e=>[...e.straddle.map(n=>`${n}：跨越屏蔽罩「${e.name}」的牆面`),...e.tooTall.map(n=>`${n}：高於屏蔽罩「${e.name}」內部淨高`)])};
+  };
 })(window.Planner);

@@ -23,6 +23,8 @@
     if(P.validPrd&&!P.validPrd(raw.prd))throw new Error('PRD 天線增益、Fade margin 或電源轉換效率無效。');
     raw.components.forEach(c=>{for(const [k,v] of Object.entries(P.rfDefaults(c)))if(c[k]===undefined)c[k]=v;if(!P.validRf(c,c))throw new Error('RF 元件參數無效。');});
     raw.components.forEach(c=>{if(c.powerW===undefined)c.powerW=P.parsePowerW(c.power);});
+    raw.components.forEach(c=>{if(P.isShield?.(c)){c.shieldStyle=c.shieldStyle??'one';c.shieldSeeThrough=c.shieldSeeThrough??false;}});
+    raw.components.forEach(c=>{if(P.ioVariants?.[c.type]&&c.connectorVariant===undefined)c.connectorVariant=P.ioVariants[c.type][0][0];});
     raw.components.forEach(c=>{for(const [key,value] of Object.entries(P.componentExtraDefaults))if(c[key]===undefined)c[key]=value;if(!P.validComponentExtras(c))throw new Error('Keep Out、CPU 或記憶體規格無效。');});
     const componentIds=new Set(raw.components.map(c=>c.id));
     raw.ports.forEach(port=>{claim(port);if(!P.validRfPort(port))throw new Error('RF Port Loss／Max Level 無效。');if(!componentIds.has(port.componentId)||!P.sides.includes(port.side)||!P.interfaces.includes(port.type))throw new Error('Port 參照或類型無效。');});

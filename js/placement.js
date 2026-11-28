@@ -47,23 +47,29 @@
     for(const id of ['pcb-board','pcb-dots']){ $(id).setAttribute('width',board.width);$(id).setAttribute('height',board.height); }
     const keepouts=$('pcb-keepouts');keepouts.replaceChildren();for(const p of P.state.placements){const c=P.component(p.componentId);for(const z of P.boardRules.zones(p,c).filter(z=>z.side===activeSide())){const r=node('rect',{x:z.x,y:z.y,width:z.w,height:z.h,class:'pcb-keepout '+z.kind,'pointer-events':'none'});r.append(node('title',{},`${c.name} · ${z.kind==='same'?'同面':'背面'} Keep Out`));keepouts.append(r);}}
     const parts=$('pcb-parts'),nets=$('pcb-nets');parts.replaceChildren();nets.replaceChildren();
-    const collisions=new Set();for(const a of P.state.placements)for(const b of P.state.placements)if(a!==b&&side(a)===side(b)&&overlaps(a,b))collisions.add(a.componentId);
+    const shieldCheck=P.shieldCheck(),isShieldId=id=>P.isShield(P.component(id)),coveredOk=(a,b)=>isShieldId(b.componentId)&&shieldCheck.isInside(b.componentId,a.componentId)||isShieldId(a.componentId)&&shieldCheck.isInside(a.componentId,b.componentId);
+    const collisions=new Set();for(const a of P.state.placements)for(const b of P.state.placements)if(a!==b&&side(a)===side(b)&&overlaps(a,b)&&!coveredOk(a,b))collisions.add(a.componentId);
     if($('show-ratsnest').checked)for(const e of P.state.connections){const a=find(e.source.componentId),b=find(e.target.componentId);if(!a||!b||side(a)!==activeSide()||side(b)!==activeSide())continue;const x=size(a),y=size(b);const l=node('line',{x1:a.x+x.w/2,y1:a.y+x.h/2,x2:b.x+y.w/2,y2:b.y+y.h/2,stroke:P.interfaceColors[e.interfaceType]||'#aaa','stroke-width':.25,'stroke-dasharray':'1 1'});l.append(node('title',{},e.label||e.interfaceType));nets.append(l);}
     const holeMarks=(c,cx,cy)=>[node('circle',{cx,cy,r:c.padDiameter/2,fill:c.plated?'#c9a64a':'#1d4a3d',stroke:'#e4e9ee','stroke-width':.25,class:'pcb-hole-pad'}),node('circle',{cx,cy,r:c.holeDiameter/2,fill:'#05100d',stroke:'#7f9a90','stroke-width':.15,class:'pcb-hole-drill'})];
-    for(const p of P.state.placements){const c=P.component(p.componentId);
+    // Shield cans are drawn last so they cover the parts they enclose.
+    for(const p of [...P.state.placements].sort((a,b)=>isShieldId(a.componentId)-isShieldId(b.componentId))){const c=P.component(p.componentId);
       // Screw holes go through the board: show them (not draggable) on the opposite face too.
       if(c&&P.isScrewHole(c)&&side(p)!==activeSide()){const through=node('g',{class:'pcb-hole-through',opacity:.75,'pointer-events':'none'});through.append(...holeMarks(c,p.x+p.width/2,p.y+p.height/2),node('title',{},`${c.name}（貫穿孔，螺絲頭在 ${side(p).toUpperCase()} 面）`));parts.append(through);continue;}
       const model=c&&P.connectorModel(c,board.thickness);
       if(model){
         const mount=side(p),face=activeSide(),t=board.thickness,mz=z=>mount==='bottom'?t-z:z,frame=P.connectorFrame(p,model),s=size(p);
-        const span=part=>{const a=mz(part.type==='pad'?part.z:part.type==='hcyl'?part.zc-part.r:part.z0),b=mz(part.type==='pad'?part.z:part.type==='hcyl'?part.zc+part.r:part.z1);return [Math.min(a,b),Math.max(a,b)];};
-        const visible=model.parts.filter(part=>{const [lo,hi]=span(part);return part.type==='pad'?(face==='top'?hi>=t-1e-9:lo<=1e-9):(face==='top'?hi>t/2:lo<t/2);})
+        // Front-face decals are vertical (not visible from above); top decals render as flat rects.
+        const span=part=>{if(part.type==='decal'){const z=mz(part.z??part.z1);return [z,z];}const a=mz(part.type==='pad'?part.z:part.type==='hcyl'?part.zc-part.r:part.z0),b=mz(part.type==='pad'?part.z:part.type==='hcyl'?part.zc+part.r:part.z1);return [Math.min(a,b),Math.max(a,b)];};
+        const visible=model.parts.filter(part=>{if(part.type==='decal'&&part.plane!=='top')return false;const [lo,hi]=span(part);return part.type==='pad'||part.type==='decal'?(face==='top'?hi>=t-1e-9:lo<=1e-9):(face==='top'?hi>t/2:lo<t/2);})
           .sort((a,b)=>(a.type==='pad'?-1:0)-(b.type==='pad'?-1:0)||(face==='top'?span(a)[1]-span(b)[1]:span(b)[0]-span(a)[0]));
         if(!visible.length)continue;
         const own=mount===face,g=node('g',own?{'data-component':c.id,tabindex:0,role:'button','aria-label':`${c.name} · ${p.x}, ${p.y} mm`,class:'pcb-chip pcb-connector'+(selected===c.id?' selected':'')+(collisions.has(c.id)?' collision':'')}:{class:'pcb-connector-through',opacity:.55,'pointer-events':'none'});
         const inner=node('g',{transform:`translate(${frame.origin.x} ${frame.origin.y}) rotate(${frame.rot})`});
         for(const part of visible){
-          if(part.type==='pad'||part.type==='box')inner.append(node('rect',{x:part.u0,y:Math.min(part.v0,part.v1),width:part.u1-part.u0,height:Math.abs(part.v1-part.v0),fill:part.color,opacity:part.type==='pad'?.85:1,stroke:part.type==='pad'?'none':'#4a3a12','stroke-width':.05,class:'pcb-connector-'+part.type}));
+          const op=part.opacity??1,op2=c&&P.isShield(c)&&!c.shieldSeeThrough?Math.min(op,.82):op; // 2D lid keeps the enclosed parts faintly visible
+          if(part.type==='decal'&&part.shape==='circle')inner.append(node('circle',{cx:part.cu,cy:part.cv,r:part.r,fill:part.color,opacity:op2,class:'pcb-connector-decal'}));
+          else if(part.type==='decal')inner.append(node('rect',{x:part.u0,y:Math.min(part.v0,part.v1),width:part.u1-part.u0,height:Math.abs(part.v1-part.v0),fill:part.color,opacity:op2,class:'pcb-connector-decal'}));
+          else if(part.type==='pad'||part.type==='box')inner.append(node('rect',{x:part.u0,y:Math.min(part.v0,part.v1),width:part.u1-part.u0,height:Math.abs(part.v1-part.v0),fill:part.color,opacity:part.type==='pad'?.85:op2,stroke:part.type==='pad'?'none':'#4a3a12','stroke-width':.05,class:'pcb-connector-'+part.type}));
           else if(part.type==='hcyl'){const y0=Math.min(part.v0,part.v1),len=Math.abs(part.v1-part.v0);inner.append(node('rect',{x:-part.r,y:y0,width:2*part.r,height:len,fill:part.color,stroke:'#4a3a12','stroke-width':.06,class:'pcb-connector-barrel'}));
             for(let v=y0+part.thread;v<y0+len-1e-6;v+=part.thread)inner.append(node('line',{x1:-part.r,y1:v,x2:part.r,y2:v,stroke:'#8a6a24','stroke-width':.07}));
             inner.append(node('rect',{x:-part.r*.45,y:y0,width:part.r*.3,height:len,fill:'#fff',opacity:.28}));}
@@ -87,7 +93,8 @@
       g.append(node('circle',{cx:1.3,cy:1.3,r:.45,fill:'#f5d17d'}),node('text',{x:w/2,y:h/2,'text-anchor':'middle','font-size':Math.min(2,w/Math.max(c.name.length*.6,1)),fill:'#eef4fa'},c.name),node('text',{x:w/2,y:h/2+2.5,'text-anchor':'middle','font-size':1.2,fill:'#a1b4c7'},`${p.width} × ${p.height} mm · ${p.rotation}°`),node('title',{},`${c.name}\n${c.partNumber||'虛擬 IC'} · ${c.icPackage==='Custom'?(c.packageSpec||'自訂'):c.icPackage}${['SOT','TQFP'].includes(c.icPackage)?' '+c.icPinCount+' PIN':''}\n${P.componentPorts(c.id).length} 個介面 Port（非實體腳位）`));parts.append(g);
     }
     $('placement-message').textContent=`PCB ${board.width} × ${board.height} mm · 面積 ${board.width*board.height} mm² · ${activeSide()==='top'?'Top 上表面':'Bottom 下表面'}（共用 Top 視角 XY 座標） · 已擺放 ${P.state.placements.length} / ${P.state.components.length} 顆 IC · ${collisions.size?collisions.size+' 顆元件重疊，請調整位置':'無元件重疊'} · 左上角為原點。虛擬尺寸供規劃使用。`;
-    {const edge=P.edgeMountIssues();if(edge.length)$('placement-message').textContent+=` · ⚠ 側插接頭未貼齊板邊：${edge.join('、')}（選取後按「貼齊最近板邊」）`;}
+    {const issues=shieldCheck.issues;if(issues.length)$('placement-message').textContent+=` · ⚠ 屏蔽罩：${issues.join('；')}`;for(const e of shieldCheck.shields)if(e.enclosed.length)$('placement-message').textContent+=` · 屏蔽罩「${e.name}」內含 ${e.enclosed.length} 顆元件（內部淨高 ${Math.max(0,e.innerHeight).toFixed(2)} mm）`;}
+    {const edge=P.edgeMountIssues();if(edge.length)$('placement-message').textContent+=` · ⚠ 板邊接頭未貼齊板邊：${edge.join('、')}（選取後按「貼齊最近板邊」）`;}
     const inventory=$('inventory');inventory.replaceChildren();
     const table=document.createElement('table'),head=document.createElement('thead'),header=document.createElement('tr');
     for(const label of ['頁面 1 元件','封裝 / 尺寸 (mm)','目前狀態','選擇擺放面']){const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);}head.append(header);table.append(head);

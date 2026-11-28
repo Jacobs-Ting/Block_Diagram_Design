@@ -76,8 +76,16 @@
         // Each part is a convex solid: cull faces pointing away from the camera, then paint parts back to front.
         const mount=p.side||'top',t=b.thickness,mz=z=>mount==='bottom'?t-z:z,frame=P.connectorFrame(p,model),label=`${c.name}\n${c.packageSpec||c.type}\n佔位 ${p.width} × ${p.height} mm`;
         const W=(u,v,z)=>{const q=frame.map(u,v);return [q.x,q.y,mz(z)];},view=[Math.sin(yaw)*Math.sin(tilt),Math.cos(yaw)*Math.sin(tilt),Math.cos(tilt)];
-        const solids=[];
+        const solids=[],decals=[];
         for(const part of model.parts){
+          if(part.type==='decal'){
+            // Flat marking on a shell face: drawn only when its outward normal faces the camera, in list order.
+            const ring=n=>Array.from({length:n},(_,i)=>2*Math.PI*i/n);
+            const local=part.shape==='circle'?(part.plane==='front'?ring(24).map(a=>[part.cu+part.r*Math.cos(a),part.v,part.cz+part.r*Math.sin(a)]):ring(24).map(a=>[part.cu+part.r*Math.cos(a),part.cv+part.r*Math.sin(a),part.z])):part.plane==='front'?[[part.u0,part.v,part.z0],[part.u1,part.v,part.z0],[part.u1,part.v,part.z1],[part.u0,part.v,part.z1]]:[[part.u0,part.v0,part.z],[part.u1,part.v0,part.z],[part.u1,part.v1,part.z],[part.u0,part.v1,part.z]];
+            const o=frame.map(0,0),fwd=frame.map(0,-1),n=part.plane==='front'?[fwd.x-o.x,fwd.y-o.y,0]:[0,0,mount==='bottom'?-1:1];
+            if(n[0]*view[0]+n[1]*view[1]+n[2]*view[2]>1e-9)decals.push({zc:part.plane==='front'?(part.z0+part.z1)/2:part.z,pts:local.map(q=>W(...q)),color:part.color,name:part.name,opacity:part.opacity??1});
+            continue;
+          }
           const faces3=[],add=(pts,color,shade,decal=false,line=false)=>faces3.push({pts,color,shade,decal,line});
           if(part.type==='box'){const {u0,u1,v0,v1,z0,z1}=part,V=[[u0,v0,z0],[u1,v0,z0],[u1,v1,z0],[u0,v1,z0],[u0,v0,z1],[u1,v0,z1],[u1,v1,z1],[u0,v1,z1]].map(q=>W(...q));
             [[0,3,2,1],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7]].forEach((idx,i)=>add(idx.map(k=>V[k]),part.color,[.4,.22,.38,.15,.3,0][i]));}
@@ -97,19 +105,25 @@
           const sideVisible=faces3.filter(f=>!f.decal&&f.pts.length===4).map(f=>facing(f.pts));
           const shown=faces3.filter(f=>f.line?sideVisible[f.line.quad]:facing(f.pts));
           const projected=all.map(q=>project(...q));points.push(...projected);
-          solids.push({zc:part.type==='hcyl'?part.zc:part.type==='pad'?part.z:(part.z0+part.z1)/2,depth:projected.reduce((sum,q)=>sum+q.depth,0)/projected.length,shown,name:part.name});
+          solids.push({zc:part.type==='hcyl'?part.zc:part.type==='pad'?part.z:(part.z0+part.z1)/2,depth:projected.reduce((sum,q)=>sum+q.depth,0)/projected.length,shown,name:part.name,opacity:part.opacity??1});
         }
         for(const top of [true,false]){
-          const mine=solids.filter(sd=>sd.shown.length&&(mz(sd.zc)>=t/2-1e-6)===top).sort((a,q)=>a.depth-q.depth);if(!mine.length)continue;
+          const mine=solids.filter(sd=>sd.shown.length&&(mz(sd.zc)>=t/2-1e-6)===top).sort((a,q)=>a.depth-q.depth),myDecals=decals.filter(d=>(mz(d.zc)>=t/2-1e-6)===top);if(!mine.length)continue;
           const g=node('g',{'data-component':c.id,class:'pcb-solid pcb-connector-3d'});
           for(const sd of mine)for(const f of [...sd.shown.filter(f=>!f.decal),...sd.shown.filter(f=>f.decal)]){
             const pts=f.pts.map(q=>project(...q)),poly=pts.map(q=>`${q.x},${q.y}`).join(' ');
             if(f.line){g.append(node('line',{x1:pts[0].x,y1:pts[0].y,x2:pts[1].x,y2:pts[1].y,stroke:f.color,'stroke-width':.05,'pointer-events':'none'}));continue;}
-            g.append(node('polygon',{points:poly,fill:f.color,stroke:c.id===selected?'#fff':f.decal?'none':'#3d2f10','stroke-width':c.id===selected?.2:.035}));
-            if(f.shade)g.append(node('polygon',{points:poly,fill:'#000',opacity:f.shade,'pointer-events':'none'}));
+            g.append(node('polygon',{points:poly,fill:f.color,'fill-opacity':sd.opacity,stroke:c.id===selected?'#fff':f.decal?'none':'#3d2f10','stroke-opacity':Math.max(.3,sd.opacity),'stroke-width':c.id===selected?.2:.035}));
+            if(f.shade)g.append(node('polygon',{points:poly,fill:'#000',opacity:f.shade*sd.opacity,'pointer-events':'none'}));
           }
+          for(const d of myDecals){const pts=d.pts.map(q=>project(...q));g.append(node('polygon',{points:pts.map(q=>`${q.x},${q.y}`).join(' '),fill:d.color,'fill-opacity':d.opacity,stroke:'none','pointer-events':'none'}));}
           g.append(node('title',{},label));
-          (top?faces:bottomFaces).push({depth:mine.reduce((sum,sd)=>sum+sd.depth,0)/mine.length,node:g});
+          let depth=mine.reduce((sum,sd)=>sum+sd.depth,0)/mine.length;
+          // A shield can must paint after the parts it encloses (their tops sit under its lid).
+          if(model.kind==='shield'){const chk=P.shieldCheck(),entry=chk.shields.find(e=>e.shieldId===c.id);
+            for(const q of P.state.placements){const qc=P.component(q.componentId);if(!qc||!chk.isInside(c.id,qc.id)||(qc.icThickness||0)>entry.innerHeight+1e-9)continue; // too-tall parts are left to poke through the lid
+const qw=q.rotation%180?q.height:q.width,qh=q.rotation%180?q.width:q.height,zt=mount==='bottom'?-(qc.icThickness||0):b.thickness+(qc.icThickness||0);for(const [cx,cy] of [[q.x,q.y],[q.x+qw,q.y],[q.x,q.y+qh],[q.x+qw,q.y+qh]])depth=Math.max(depth,project(cx,cy,zt).depth+.01);}}
+          (top?faces:bottomFaces).push({depth,node:g});
         }
         continue;
       }
