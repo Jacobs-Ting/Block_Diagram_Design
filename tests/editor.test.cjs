@@ -27,7 +27,7 @@ function editor(){
 test('Page loads with demo, selection/property editing and tabs preserve the graph without console errors',()=>{
   const E=editor(),{P,d,svg,pointer,input,field,key}=E;
   assert.equal(d.querySelectorAll('.block').length,15);assert.equal(d.querySelectorAll('.connection').length,20);
-  assert.equal(d.querySelectorAll('.component-item').length,45);
+  assert.equal(d.querySelectorAll('.component-item').length,61);
   const sdr=P.state.components.find(c=>c.type==='SDR'),trx=P.state.components.find(c=>c.type==='RF Transceiver');
   assert.equal(d.querySelectorAll(`[data-id="${sdr.id}"] .connected[data-side="right"]`).length,4);
   assert.equal(d.querySelectorAll(`[data-id="${trx.id}"] .connected[data-side="left"]`).length,4);
@@ -401,7 +401,7 @@ test('3D IC height, board thickness, camera controls and old project defaults',(
   assert.equal(P.update(c.id,{icThickness:-1}),false);
   d.querySelector('[data-tab="placement"]').click();P.placement.place(c.id);
   const svg=d.querySelector('#pcb-3d');assert.equal(svg.hasAttribute('hidden'),false);
-  assert.equal(svg.querySelectorAll('polygon').length,24);
+  assert.equal(svg.querySelectorAll('polygon').length,16); // IC box 12 + two visible board walls 4 (board face is a path)
   assert.match(d.querySelector('#height-summary').textContent,/9.1 mm/);
   input(d.querySelector('#board-thickness'),'2.4');d.querySelector('#apply-board').click();
   assert.equal(P.state.board.thickness,2.4);assert.match(d.querySelector('#height-summary').textContent,/9.9 mm/);
@@ -720,5 +720,257 @@ test('Passive packages and Connector support custom specifications and small pla
   assert.equal(P.component(connector.id).packageSpec,'2.54 mm header');
   assert.equal(P.state.components[0].componentValue,'10 kΩ');
   assert.equal(P.state.components[0].packageSpec,'特殊封裝');
+  E.clean();
+});
+test('Mechanical screw hole: library entry, size presets, PTH/NPTH, through-hole keep out and persistence',()=>{
+  const E=editor(),{P,d,input,field}=E;
+  input(d.querySelector('#search'),'螺絲');const items=[...d.querySelectorAll('.component-item')];assert.equal(items.length,1);assert.match(items[0].textContent,/螺絲鎖孔/);
+  items[0].click();const hole=P.component(P.ui.selected);
+  assert.equal(hole.category,'Mechanical');assert.equal(hole.name,'螺絲鎖孔');assert.equal(hole.shape,'circle');assert.equal(hole.icPackage,'Hole');assert.equal(hole.screwSize,'M3');
+  assert.equal(hole.holeDiameter,3.2);assert.equal(hole.padDiameter,6);assert.equal(hole.icWidth,6);assert.equal(hole.keepOutOpposite,true);
+  assert.equal(d.querySelector('#properties-content input[name="keepOutOpposite"]').disabled,true);
+  input(field('螺絲規格'),'M2','change');assert.equal(hole.holeDiameter,2.2);assert.equal(hole.padDiameter,4.5);assert.equal(hole.icHeight,4.5);assert.equal(hole.icThickness,2);
+  input(field('孔型'),'NPTH','change');assert.equal(hole.plated,false);
+  input(field('焊墊／禁佈直徑 (mm)'),'5','change');assert.equal(hole.padDiameter,5);assert.equal(hole.icWidth,5);assert.equal(hole.screwSize,'Custom');
+  assert.equal(P.update(hole.id,{holeDiameter:6}),false);assert.equal(P.update(hole.id,{keepOutOpposite:false}),false);
+  // Through-hole: placed on Top, it blocks the same XY on Bottom.
+  P.state.placements=[];P.state.placements.push({id:P.uuid(),componentId:hole.id,x:20,y:20,width:5,height:5,rotation:0,side:'top'});
+  const cpu=P.state.components.find(c=>c.type==='CPU');
+  assert.match(P.boardRules.valid({id:'x',componentId:cpu.id,x:18,y:18,width:12,height:12,rotation:0,side:'bottom'}),/Keep Out/);
+  d.querySelector('[data-tab="placement"]').click();assert.equal(d.querySelectorAll('#pcb-parts .pcb-hole-drill').length,1);
+  d.querySelector('#placement-side').value='bottom';d.querySelector('#placement-side').dispatchEvent(new E.w.Event('change'));assert.equal(d.querySelectorAll('#pcb-parts .pcb-hole-through').length,1);
+  assert.match(d.querySelector('#inventory').textContent,/自訂 NPTH Ø2.2/);
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  const bad=JSON.parse(saved);bad.components.find(c=>c.type==='Screw Hole').padDiameter=1;assert.equal(P.importProjectText(JSON.stringify(bad)),false);
+  E.clean();
+});
+test('Side-launch SMA and IPEX connectors: library, RF link budget loss and board-edge placement check',()=>{
+  const E=editor(),{P,d,input}=E;
+  input(d.querySelector('#search'),'U.FL');assert.match(d.querySelector('.component-item').textContent,/IPEX/);
+  input(d.querySelector('#search'),'側插');const sma=[...d.querySelectorAll('.component-item')].filter(x=>x.textContent.includes('SMA'));assert.equal(sma.length,1);sma[0].click();
+  const j1=P.component(P.ui.selected);assert.equal(j1.category,'Connector');assert.equal(j1.name,'SMA 側插接頭');assert.equal(j1.icWidth,6.35);assert.equal(j1.rfLoss,null);
+  assert.ok(d.querySelector('#properties-content input[name="rfLoss"]'));
+  const ipex=P.addComponent('IPEX');assert.equal(ipex.icWidth,3);assert.equal(ipex.icThickness,1.25);
+  // TRX → PA → IPEX → SMA → Antenna : connector losses subtract from Tx output
+  P.state.connections=[];P.state.placements=[];
+  const end=c=>({componentId:c.id,portId:null,anchor:'right'}),rf=(a,b)=>P.addConnection(end(a),end(b),{interfaceType:'RF',rfMode:'tx'});
+  const trx=P.addComponent('RF Transceiver',0,0,{txPower:0}),pa=P.addComponent('PA',0,0,{rfGain:20,p1db:30}),ant=P.addComponent('Antenna');
+  rf(trx,pa);rf(pa,ipex);rf(ipex,j1);rf(j1,ant);
+  let tx=P.linkBudget.evaluate().find(r=>r.trxId===trx.id&&r.kind==='tx');assert.equal(tx.valid,false);assert.ok(tx.warnings.some(w=>w.includes('rfLoss')));
+  P.update(ipex.id,{rfLoss:.3,maxInput:30});P.update(j1.id,{rfLoss:.2,maxInput:33});
+  tx=P.linkBudget.evaluate().find(r=>r.trxId===trx.id&&r.kind==='tx');assert.equal(tx.valid,true);assert.ok(Math.abs(tx.value-19.5)<1e-9);assert.match(tx.path,/IPEX 接頭 → SMA 側插接頭 → Antenna/);
+  // Edge-mount must touch a board edge
+  const p={id:P.uuid(),componentId:j1.id,x:40,y:30,width:j1.icWidth,height:j1.icHeight,rotation:0,side:'top'};P.state.placements.push(p);
+  assert.deepEqual([...P.edgeMountIssues()],['SMA 側插接頭']);
+  d.querySelector('[data-tab="placement"]').click();P.placement.select(j1.id);assert.match(d.querySelector('#placement-message').textContent,/未貼齊板邊/);
+  d.querySelector('#snap-edge').click();assert.equal(P.edgeMountIssues().length,0);assert.equal(p.y,0);
+  assert.equal(d.querySelectorAll('#pcb-parts .pcb-connector-barrel').length,1);assert.ok(d.querySelectorAll('#pcb-parts .pcb-connector-box').length>=3);
+  assert.match(d.querySelector('#pcb-canvas').getAttribute('viewBox'),/^-1[0-9.]+ /);
+  // Rotating to 90° points the barrel at the right edge: no longer flush, snap moves it there.
+  P.placement.commit(p,{rotation:90});assert.deepEqual([...P.edgeMountIssues()],['SMA 側插接頭']);d.querySelector('#snap-edge').click();assert.equal(P.edgeMountIssues().length,0);
+  // Bottom view shows the bottom ground legs / barrel of the top-mounted SMA as a through-board ghost.
+  d.querySelector('#placement-side').value='bottom';d.querySelector('#placement-side').dispatchEvent(new E.w.Event('change'));assert.equal(d.querySelectorAll('#pcb-parts .pcb-connector-through').length,1);
+  const q={id:P.uuid(),componentId:ipex.id,x:80,y:50,width:ipex.icWidth,height:ipex.icHeight,rotation:0,side:'bottom'};P.state.placements.push(q);P.placement.render();assert.equal(d.querySelectorAll('#pcb-parts .pcb-connector-shell').length,1);
+  P.pcb3d.render();assert.ok(d.querySelectorAll('#pcb-3d [data-component="'+j1.id+'"] polygon').length>20);
+  d.querySelector('[data-tab="checks"]').click();
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+});
+test('Power fields, legacy text migration, PRD power section and 3D heat-up assessment panel',()=>{
+  const E=editor(),{P,d,input,field}=E;
+  const cpu=P.state.components.find(c=>c.type==='CPU');assert.equal(cpu.powerW,3);assert.equal(cpu.powerMaxW,5); // demo values
+  P.select(cpu.id);input(field('典型功耗 (W)'),'2.5','change');assert.equal(cpu.powerW,2.5);
+  input(field('峰值功耗 (W)'),'1','change');assert.equal(cpu.powerMaxW,5);
+  // Legacy projects stored power as free text: migrated to watts on load.
+  const legacy=JSON.parse(JSON.stringify(P.state));const l=legacy.components.find(c=>c.type==='DDR');delete l.powerW;delete l.powerMaxW;l.power='750 mW';delete legacy.thermal;
+  assert.equal(P.importProjectText(JSON.stringify(legacy)),true);assert.equal(P.state.components.find(c=>c.type==='DDR').powerW,.75);assert.deepEqual({...P.state.thermal},{ambientC:25,hConvWm2K:10,kInplaneWmK:30,emissivity:.9,usePeak:false});
+  d.querySelector('[data-tab="checks"]').click();assert.ok(d.querySelector('#prd-power'));assert.match(d.querySelector('#prd-power').textContent,/電源輸入功率/);assert.match(d.querySelector('#prd-summary').textContent,/總功耗/);
+  input(d.querySelector('#prd-powerEfficiencyPct'),'80','change');assert.equal(P.state.prd.powerEfficiencyPct,80);
+  // 3D heat-up assessment
+  d.querySelector('[data-tab="placement"]').click();for(const c of P.state.components)P.placement.place(c.id);
+  d.querySelector('#thermal-toggle').click();assert.equal(d.querySelector('#thermal-toggle').getAttribute('aria-pressed'),'true');assert.equal(d.querySelector('#thermal-panel').hidden,false);
+  const rows=[...d.querySelectorAll('#thermal-panel tbody tr')];assert.ok(rows.length>=10);assert.equal(rows[0].className,'thermal-hottest');
+  const r=P.pcb3d.thermal();assert.equal(rows[0].children[1].textContent.replace('顯示',''),r.parts.find(p=>p.power>0).name);
+  const before=r.peakC;input(d.querySelector('#thermal-panel input[name="hConvWm2K"]'),'50','change');assert.equal(P.state.thermal.hConvWm2K,50);assert.ok(P.pcb3d.thermal().peakC<before);
+  input(d.querySelector('#thermal-panel input[name="hConvWm2K"]'),'0','change');assert.equal(P.state.thermal.hConvWm2K,50);
+  d.querySelector('#thermal-toggle').click();assert.equal(d.querySelector('#thermal-panel').hidden,true);
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+});
+test('PA Properties: Vcc / Iq inputs show the efficiency readout and replace manual power fields',()=>{
+  const E=editor(),{P,d,input,field}=E;const pa=P.state.components.find(c=>c.type==='PA');P.select(pa.id);
+  assert.ok(field('典型功耗 (W)'));assert.equal(d.querySelector('#pa-readout .pa-row'),null);
+  input(field('Vcc (V)'),'5','change');input(field('靜態電流 Iq (mA)'),'400','change');assert.equal(pa.paVcc,5);assert.equal(pa.paIqmA,400);
+  const box=d.querySelector('#pa-readout');assert.match(box.textContent,/DC 功耗 P_DC.*2\.000 W/);assert.match(box.textContent,/廢熱/);
+  assert.equal([...d.querySelectorAll('#properties-content input[name="powerW"]')].length,0);assert.match(d.querySelector('#properties-content').textContent,/由 PA 模型自動計算/);
+  d.querySelector('[data-tab="checks"]').click();assert.match(d.querySelector('#prd-power').textContent,/PA 效率與廢熱/);
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+});
+test('Heat sink Properties presets, 3D fins, panel column and stack height',()=>{
+  const E=editor(),{P,d,input,field}=E;const cpu=P.state.components.find(c=>c.type==='CPU');P.select(cpu.id);
+  assert.equal(cpu.heatsinkThetaSa,null);input(field('散熱方案'),'large','change');assert.equal(cpu.heatsinkThetaSa,6);assert.equal(cpu.heatsinkHeightMm,15);
+  input(field('散熱片熱阻 θsa (°C/W)'),'4','change');assert.equal(cpu.heatsinkThetaSa,4);assert.equal(field('散熱方案').value,'custom');
+  d.querySelector('[data-tab="placement"]').click();P.placement.place(cpu.id);P.placement.render();
+  assert.match(d.querySelector('#height-summary').textContent,/16\.5 mm|最高 IC：16\.5/);assert.ok(d.querySelectorAll('#pcb-parts .pcb-heatsink').length>=3);
+  d.querySelector('#thermal-toggle').click();assert.match(d.querySelector('#thermal-panel').textContent,/散熱片帶走/);assert.match(d.querySelector('#thermal-panel tbody').textContent,/θ 4\.5 °C\/W/);
+  P.pcb3d.render();assert.ok([...d.querySelectorAll('#pcb-3d title')].some(t=>t.textContent.includes('散熱片')));
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+});
+test('I/O mechanical parts: library, variants, edge snapping, realistic 2D/3D models and persistence',()=>{
+  const E=editor(),{P,d,input,field}=E;
+  for(const [q,label] of [['RJ45','RJ45 網路接口'],['Type-C','USB 接口'],['HDMI','HDMI 接口'],['SIM','SIM 卡槽'],['microSD','SD 卡槽']]){input(d.querySelector('#search'),q);assert.ok([...d.querySelectorAll('.component-item')].some(x=>x.textContent.includes(label)),q);}
+  input(d.querySelector('#search'),'RJ45');d.querySelector('.component-item').click();const rj=P.component(P.ui.selected);
+  assert.equal(rj.category,'Mechanical');assert.equal(rj.connectorVariant,'magjack');assert.equal(rj.icWidth,15.9);assert.equal(rj.icHeight,21.3);assert.equal(rj.keepOutOpposite,true);assert.equal(P.isEdgeMount(rj),true);
+  assert.equal(d.querySelector('#properties-content [name="heatsinkPreset"]'),null);
+  input(field('接口規格'),'plain','change');assert.equal(rj.icHeight,16);assert.match(rj.packageSpec,/不含變壓器/);
+  const usb=P.addComponent('USB Receptacle');assert.equal(usb.connectorVariant,'c');assert.equal(usb.icWidth,8.94);
+  P.update(usb.id,P.ioVariantDefaults('USB Receptacle','a'));assert.equal(usb.icHeight,14);
+  const sd=P.addComponent('SD Card Slot');assert.equal(P.isEdgeMount(sd),false);assert.equal(P.update(sd.id,{connectorVariant:'cf'}),false);
+  // Placement: edge parts auto-snap with the mouth facing out; models carry decals for the mating face.
+  d.querySelector('[data-tab="placement"]').click();P.placement.place(rj.id);P.placement.place(sd.id);assert.equal(P.edgeMountIssues().length,0);
+  const m=P.connectorModel(rj,1.6);assert.equal(m.origin,'edge');assert.ok(m.parts.some(x=>x.type==='decal'&&x.plane==='front'&&x.name==='Plug opening'));assert.ok(m.parts.some(x=>x.name?.startsWith('LED')));
+  P.placement.render();assert.ok(d.querySelectorAll('#pcb-parts .pcb-connector-decal').length>=3);
+  P.pcb3d.render();assert.ok(d.querySelectorAll('#pcb-3d [data-component="'+rj.id+'"] polygon').length>10);
+  assert.equal(P.connectorModel(sd,1.6).origin,'center');assert.ok(P.connectorModel(sd,1.6).parts.some(x=>x.name==='Card opening'));
+  // Legacy projects without a variant get the first one on load; JSON round trip is stable.
+  const legacy=JSON.parse(JSON.stringify(P.state));delete legacy.components.find(c=>c.id===sd.id).connectorVariant;assert.equal(P.importProjectText(JSON.stringify(legacy)),true);assert.equal(P.component(sd.id).connectorVariant,'micro');
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+});
+test('Power input connector: DC barrel jacks and terminal block variants with circular decals',()=>{
+  const E=editor(),{P,d,input,field}=E;
+  input(d.querySelector('#search'),'電源');const item=[...d.querySelectorAll('.component-item')].find(x=>x.textContent.includes('電源接口'));assert.ok(item);item.click();
+  const j=P.component(P.ui.selected);assert.equal(j.category,'Mechanical');assert.equal(j.name,'電源接口');assert.equal(j.connectorVariant,'dc21');assert.equal(P.isEdgeMount(j),true);assert.equal(j.keepOutOpposite,true);
+  let m=P.connectorModel(j,1.6);const pin=m.parts.find(x=>x.name==='Center pin');assert.equal(pin.shape,'circle');assert.ok(Math.abs(pin.r-1.05)<1e-9);
+  input(field('接口規格'),'dc25','change');assert.ok(Math.abs(P.connectorModel(j,1.6).parts.find(x=>x.name==='Center pin').r-1.25)<1e-9);
+  input(field('接口規格'),'tb2','change');assert.equal(j.icWidth,10.16);m=P.connectorModel(j,1.6);assert.equal(m.parts.filter(x=>x.name==='Screw head').length,2);assert.equal(m.parts.filter(x=>x.name==='Wire entry').length,2);
+  input(field('接口規格'),'dc135','change');assert.equal(j.keepOutOpposite,false);
+  d.querySelector('[data-tab="placement"]').click();P.placement.place(j.id);assert.equal(P.edgeMountIssues().length,0);
+  P.pcb3d.render();assert.ok(d.querySelectorAll('#pcb-3d [data-component="'+j.id+'"] polygon').length>5);
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+});
+test('Shield can: library, styles and sizes, enclosure rules, collisions, PRD open items and X-ray lid',()=>{
+  const E=editor(),{P,d,input,field}=E;P.state.placements=[];
+  input(d.querySelector('#search'),'shield');const item=[...d.querySelectorAll('.component-item')].find(x=>x.textContent.includes('屏蔽罩'));assert.ok(item);item.click();
+  const s=P.component(P.ui.selected);assert.equal(s.category,'Mechanical');assert.equal(s.shieldStyle,'one');assert.equal(s.icWidth,20);assert.equal(s.icThickness,2.5);
+  input(field('尺寸'),'l','change');assert.equal(s.icWidth,30);assert.equal(s.icThickness,3);input(field('尺寸'),'m','change');
+  input(field('型式'),'two','change');assert.equal(s.shieldStyle,'two');assert.match(s.packageSpec,/兩件式/);assert.equal(P.update(s.id,{shieldStyle:'x'}),false);
+  const m=P.connectorModel(s,1.6);assert.ok(m.parts.some(x=>x.name==='Shield lid (removable)'));assert.ok(m.parts.filter(x=>x.name==='Vent hole').length>20);assert.ok(m.parts.some(x=>x.name==='Pick-up area'));
+  const lna=P.state.components.find(c=>c.type==='LNA'),cpu=P.state.components.find(c=>c.type==='CPU'),pa=P.state.components.find(c=>c.type==='PA');P.update(lna.id,{icWidth:3,icHeight:3,icThickness:1});P.update(pa.id,{icWidth:4,icHeight:4,icThickness:3});
+  const put=(c,x,y)=>P.state.placements.push({id:P.uuid(),componentId:c.id,x,y,width:c.icWidth,height:c.icHeight,rotation:0,side:'top'});
+  put(s,10,10);put(lna,14,14);put(pa,20,20);put(cpu,26,12);
+  const chk=P.shieldCheck(),e=chk.shields[0];near2(e.innerHeight,2.5-.15-.2);
+  assert.deepEqual([...e.enclosed],['LNA','PA']);assert.deepEqual([...e.straddle],['CPU']);assert.equal(e.tooTall.length,1);assert.match(e.tooTall[0],/^PA/);
+  d.querySelector('[data-tab="placement"]').click();P.placement.render();
+  assert.ok(!d.querySelector(`#pcb-parts [data-component="${lna.id}"]`).classList.contains('collision'));assert.ok(d.querySelector(`#pcb-parts [data-component="${cpu.id}"]`).classList.contains('collision'));
+  assert.match(d.querySelector('#placement-message').textContent,/跨越屏蔽罩/);
+  d.querySelector('[data-tab="checks"]').click();assert.match(d.querySelector('#prd-gaps').textContent,/高於屏蔽罩/);
+  P.update(s.id,{shieldSeeThrough:true});assert.equal(P.connectorModel(s,1.6).parts.find(x=>x.name==='Shield lid (removable)').opacity,.3);
+  const saved=JSON.stringify(P.state);assert.equal(P.importProjectText(saved),true);assert.equal(JSON.stringify(P.state),saved);
+  E.clean();
+  function near2(a,b){assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);}
+});
+test('Board outline: rounded corners and circular boards constrain placement, edge snapping and persistence',()=>{
+  const E=editor(),{P,d,input}=E;P.state.placements=[];const G=P.boardGeom;
+  d.querySelector('[data-tab="placement"]').click();
+  // Rounded rectangle: a part in the very corner is outside the arc.
+  input(d.querySelector('#board-shape'),'round','change');assert.equal(d.querySelector('#board-radius-field').hidden,false);
+  input(d.querySelector('#board-width'),'80');input(d.querySelector('#board-height'),'60');input(d.querySelector('#board-radius'),'10');d.querySelector('#apply-board').click();
+  assert.equal(P.state.board.shape,'round');assert.equal(P.state.board.cornerRadius,10);assert.match(d.querySelector('#placement-message').textContent,/圓角 R10/);
+  const cpu=P.state.components.find(c=>c.type==='CPU');P.update(cpu.id,{icWidth:8,icHeight:8});
+  const p={id:P.uuid(),componentId:cpu.id,x:0,y:0,width:8,height:8,rotation:0,side:'top'};assert.match(P.boardRules.valid(p),/外型/);
+  assert.equal(P.boardRules.valid({...p,x:3,y:3}),'');assert.ok(Math.abs(G.area(P.state.board)-(4800-(4-Math.PI)*100))<1e-9);
+  assert.match(d.querySelector('#pcb-board').getAttribute('d'),/A10 10/);
+  // Too-large radius is rejected.
+  input(d.querySelector('#board-radius'),'40');d.querySelector('#apply-board').click();assert.match(d.querySelector('#board-message').textContent,/圓角 R/);assert.equal(P.state.board.cornerRadius,10);
+  // Circle: one diameter, edge-mount parts snap to the tangent point.
+  input(d.querySelector('#board-shape'),'circle','change');assert.equal(d.querySelector('#board-height-field').hidden,true);input(d.querySelector('#board-width'),'70');d.querySelector('#apply-board').click();
+  assert.equal(P.state.board.shape,'circle');assert.equal(P.state.board.height,70);assert.match(d.querySelector('#placement-message').textContent,/圓形 Ø70/);
+  const sma=P.addComponent('SMA Edge Mount');P.placement.place(sma.id);const sp=P.state.placements.find(q=>q.componentId===sma.id);
+  assert.equal(P.edgeMountIssues().length,0);const s=P.placement.size(sp),mid=[[sp.x+s.w/2,sp.y],[sp.x+s.w,sp.y+s.h/2],[sp.x+s.w/2,sp.y+s.h],[sp.x,sp.y+s.h/2]][sp.rotation/90];
+  assert.ok(Math.abs(Math.hypot(mid[0]-35,mid[1]-35)-35)<.06,'mouth on circle');assert.ok(G.edgeAngle(P.state.board,{x:sp.x,y:sp.y,w:s.w,h:s.h},sp.rotation/90)<1);
+  P.placement.place(cpu.id);const cp=P.state.placements.find(q=>q.componentId===cpu.id);assert.ok(G.rectInside(P.state.board,{x:cp.x,y:cp.y,w:8,h:8}));
+  P.pcb3d.render();assert.ok(d.querySelector('#pcb-3d [data-layer="board-face"] path'));
+  // Sliding the connector along the circle leaves the mouth off-normal → reported.
+  sp.rotation=0;sp.x=8;sp.y=G.boundary(P.state.board,0,sp.x+s.w/2);assert.match(P.edgeMountIssues().join(),/未垂直/);
+  // Thermal grid removes cells outside the circle; PRD uses the circle area.
+  P.update(cpu.id,{powerW:2});const t=P.thermal.solve();assert.equal(t.solid[0],0);assert.ok(t.peakC>25);
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  const bad=JSON.parse(json);bad.board.height=50;assert.equal(P.importProjectText(JSON.stringify(bad)),false);
+  const legacy=JSON.parse(json);legacy.board={width:160,height:100,thickness:1.6,unit:'mm'};legacy.placements=[];assert.equal(P.importProjectText(JSON.stringify(legacy)),true);assert.equal(P.state.board.shape,'rect');assert.equal(P.state.board.cornerRadius,0);
+  E.clean();
+});
+test('Cutout: library item, through-board clearance on both faces, hole in 2D/3D, thermal mask and net area',()=>{
+  const E=editor(),{P,d,input,field}=E;P.state.placements=[];const G=P.boardGeom;
+  input(d.querySelector('#search'),'撈空');const item=[...d.querySelectorAll('.component-item')].find(x=>x.textContent.includes('撈空區'));assert.ok(item);item.click();
+  const k=P.component(P.ui.selected);assert.equal(k.category,'Mechanical');assert.equal(k.cutoutShape,'round');assert.equal(k.cutoutClearance,.5);assert.equal(P.powerOptional(k),true);
+  assert.equal(d.querySelector('#properties-content [name="heatsinkPreset"]'),null);
+  input(field('長 (mm)'),'20','change');input(field('寬 (mm)'),'10','change');assert.equal(k.icWidth,20);
+  input(field('形狀'),'circle','change');assert.equal(k.cutoutShape,'circle');assert.equal(k.icWidth,10);assert.equal(k.icHeight,10);
+  input(field('直徑 Ø (mm)'),'12','change');assert.equal(k.icHeight,12);assert.equal(P.update(k.id,{icHeight:5}),false);
+  d.querySelector('[data-tab="placement"]').click();P.state.placements.push({id:P.uuid(),componentId:k.id,x:40,y:40,width:12,height:12,rotation:0,side:'top'});
+  const cpu=P.state.components.find(c=>c.type==='CPU');P.update(cpu.id,{icWidth:6,icHeight:6,powerW:3});
+  const q=(x,y,side='top')=>({id:P.uuid(),componentId:cpu.id,x,y,width:6,height:6,rotation:0,side});
+  assert.match(P.boardRules.valid(q(43,43)),/撈空區/);assert.match(P.boardRules.valid(q(43,43,'bottom')),/撈空區/);
+  assert.match(P.boardRules.valid(q(46,52.2)),/撈空區/,'inside clearance ring');
+  // The square corner next to a round cutout is free (exact circle test, not the bounding box).
+  assert.equal(P.boardRules.valid(q(34.5,34.5)),'');
+  P.placement.render();assert.ok((d.querySelector('#pcb-board').getAttribute('d').match(/M/g)||[]).length===2);assert.ok(d.querySelector(`#pcb-parts [data-component="${k.id}"]`));
+  assert.ok(d.querySelector('#pcb-keepouts .pcb-keepout.cutout'));assert.match(d.querySelector('#placement-message').textContent,/扣除 1 個撈空區/);
+  P.pcb3d.render();assert.ok(d.querySelector(`#pcb-3d [data-component="${k.id}"]`));assert.equal((d.querySelector('#pcb-3d [data-layer="board-face"] path').getAttribute('d').match(/M/g)||[]).length,2);
+  assert.ok(Math.abs(G.netArea()-(160*100-Math.PI*36))<1e-6);
+  P.state.placements.push(q(20,47));const t=P.thermal.solve();const cell=Math.floor(46/t.cy)*t.nx+Math.floor(46/t.cx);assert.equal(t.solid[cell],0);assert.equal(t.T[cell],0);
+  d.querySelector('[data-tab="checks"]').click();assert.doesNotMatch(d.querySelector('#prd-gaps').textContent,/撈空區.*功耗/);
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('New mechanical parts: spring contact, pogo pin, FPC, tact switch and battery connector',()=>{
+  const E=editor(),{P,d,input,field}=E;P.state.placements=[];
+  for(const [q,label] of [['彈片','彈片'],['pogo','Pogo Pin'],['FPC','FPC 連接器'],['按鈕','按鈕'],['CR2032','電池接頭']]){input(d.querySelector('#search'),q);assert.ok([...d.querySelectorAll('.component-item')].some(x=>x.textContent.includes(label)),q);}
+  const sp=P.addComponent('Spring Contact'),pg=P.addComponent('Pogo Pin'),fpc=P.addComponent('FPC Connector'),sw=P.addComponent('Tact Switch'),bat=P.addComponent('Battery Connector');
+  for(const c of [sp,pg,fpc,sw,bat])assert.equal(c.category,'Mechanical');
+  assert.ok(P.connectorModel(sp,1.6).parts.some(x=>x.name==='Contact dome'));
+  assert.equal(P.connectorModel(pg,1.6).parts.filter(x=>x.name==='Plunger').length,2);P.update(pg.id,P.ioVariantDefaults('Pogo Pin','5p254'));assert.equal(P.connectorModel(pg,1.6).parts.filter(x=>x.name==='Plunger').length,5);
+  P.update(pg.id,P.ioVariantDefaults('Pogo Pin','t4p254'));assert.equal(P.connectorModel(pg,1.6).parts.filter(x=>x.name==='Target pad').length,4);
+  assert.equal(fpc.cableClearance,5);assert.equal(P.cableEntry(fpc),true);assert.ok(P.connectorModel(fpc,1.6).parts.some(x=>x.name==='Actuator (flip-lock)'));
+  assert.equal(P.connectorModel(fpc,1.6).parts.filter(x=>x.type==='pad'&&x.u1-x.u0<.2).length,10);
+  assert.equal(P.isEdgeMount(sw),false);P.update(sw.id,P.ioVariantDefaults('Tact Switch','side'));assert.equal(P.isEdgeMount(sw),true);assert.equal(P.connectorModel(sw,1.6).origin,'edge');
+  assert.equal(bat.connectorVariant,'ph2');assert.ok(P.connectorModel(bat,1.6).parts.some(x=>x.name==='+ polarity'));
+  // FPC cable-entry zone blocks the insertion side.
+  d.querySelector('[data-tab="placement"]').click();P.state.placements.push({id:P.uuid(),componentId:fpc.id,x:50,y:50,width:fpc.icWidth,height:fpc.icHeight,rotation:0,side:'top'});
+  const cpu=P.state.components.find(c=>c.type==='CPU');P.update(cpu.id,{icWidth:4,icHeight:4});
+  assert.match(P.boardRules.valid({id:'x',componentId:cpu.id,x:52,y:46.5,width:4,height:4,rotation:0,side:'top'}),/排線/);
+  assert.equal(P.boardRules.valid({id:'x',componentId:cpu.id,x:52,y:56,width:4,height:4,rotation:0,side:'top'}),'');
+  P.placement.render();assert.ok(d.querySelector('#pcb-keepouts .pcb-keepout.cable'));
+  P.select(fpc.id);assert.ok(field('排線／線材插入空間 (mm)'));
+  for(const c of [sp,pg,sw,bat])P.placement.place(c.id);assert.equal(P.edgeMountIssues().length,0);
+  P.update(bat.id,P.ioVariantDefaults('Battery Connector','cr2032'));assert.equal(P.cableEntry(bat),false);
+  P.pcb3d.render();for(const c of [sp,pg,fpc,sw,bat])assert.ok(d.querySelector(`#pcb-3d [data-component="${c.id}"]`),c.type);
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('Phone battery connectors: BTB receptacle and blade-type variants',()=>{
+  const E=editor(),{P,d,input}=E;P.state.placements=[];
+  input(d.querySelector('#search'),'手機電池');assert.ok([...d.querySelectorAll('.component-item')].some(x=>x.textContent.includes('電池接頭')));
+  const b=P.addComponent('Battery Connector');P.update(b.id,P.ioVariantDefaults('Battery Connector','btb10'));
+  assert.equal(b.icWidth,5.4);assert.equal(P.cableEntry(b),false);let m=P.connectorModel(b,1.6);
+  assert.equal(m.parts.filter(x=>x.name==='Contact').length,10);assert.equal(m.parts.filter(x=>x.name==='Power terminal').length,2);
+  P.update(b.id,P.ioVariantDefaults('Battery Connector','blade4'));m=P.connectorModel(b,1.6);assert.equal(m.parts.filter(x=>x.name==='Spring blade').length,4);
+  d.querySelector('[data-tab="placement"]').click();P.placement.place(b.id);P.pcb3d.render();assert.ok(d.querySelector(`#pcb-3d [data-component="${b.id}"]`));
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('Side-entry buttons: phone side key and right-angle DIP tact switches snap to the board edge',()=>{
+  const E=editor(),{P,d,input}=E;P.state.placements=[];
+  input(d.querySelector('#search'),'側插');assert.ok([...d.querySelectorAll('.component-item')].some(x=>x.textContent.includes('按鈕')));
+  const keys=['side-phone','side-6x6','side-12'].map(k=>{const c=P.addComponent('Tact Switch');P.update(c.id,P.ioVariantDefaults('Tact Switch',k));return c;});
+  for(const c of keys){assert.equal(P.isEdgeMount(c),true);const m=P.connectorModel(c,1.6);assert.equal(m.origin,'edge');assert.ok(m.overhang>0);}
+  assert.equal(keys[1].keepOutOpposite,true);assert.ok(P.connectorModel(keys[1],1.6).parts.some(x=>x.name==='Actuator face'));
+  d.querySelector('[data-tab="placement"]').click();for(const c of keys)P.placement.place(c.id);assert.equal(P.state.placements.length,3);assert.equal(P.edgeMountIssues().length,0);
+  P.pcb3d.render();for(const c of keys)assert.ok(d.querySelector(`#pcb-3d [data-component="${c.id}"]`));
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
   E.clean();
 });

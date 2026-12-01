@@ -131,9 +131,10 @@
     if(P.ioVariants[c.type]){
       panel.append(text('h3','section-title','機構件規格 / I/O'));
       field(panel,'接口規格',P.ioVariant(c)[0],value=>{const d=P.ioVariantDefaults(c.type,value);if(!P.update(c.id,{connectorVariant:d.connectorVariant,packageSpec:d.packageSpec,icWidth:d.icWidth,icHeight:d.icHeight,icThickness:d.icThickness,keepOutOpposite:d.keepOutOpposite},'ic-size'))P.warn('此規格的尺寸無法放在目前位置（超出板邊或違反 Keep Out），請先調整擺放位置。');render();},{name:'connectorVariant',commit:true,choices:P.ioVariants[c.type].map(([k,label,w,l,h])=>[k,`${label}（${w} × ${l} × ${h} mm）`])});
-      panel.append(text('p','inspector-note',`切換規格會套用常見外形尺寸（規劃值，請依料號 datasheet 調整下方 IC 長／寬／高）。${P.isEdgeMount(c)?'此接口須貼齊板邊、開口朝外：在 Placement 以旋轉決定開口方向（0° 上、90° 右、180° 下、270° 左），選取後可按「貼齊最近板邊」。':'旋轉決定插卡方向（開口朝向 0° 上、90° 右、180° 下、270° 左）。'}`));
+      if(P.cableEntry(c)){const cl=field(panel,'排線／線材插入空間 (mm)',c.cableClearance,(value,input)=>{const ok=P.update(c.id,{cableClearance:value},'ic-size');input.setCustomValidity(ok?'':'須為 0–100 mm，且插入側不可壓到其他元件。');if(!ok)input.reportValidity();},{name:'cableClearance',number:true,min:0,max:100,step:.5,commit:true});cl.addEventListener('blur',()=>{cl.value=c.cableClearance;cl.setCustomValidity('');});}
+      panel.append(text('p','inspector-note',`切換規格會套用常見外形尺寸（規劃值，請依料號 datasheet 調整下方 IC 長／寬／高）。${P.cableEntry(c)?'插入側（旋轉 0° 朝上、90° 右、180° 下、270° 左）會保留一塊排線／線材插入空間（青色虛線），其他元件不可放入。':''}${c.type==='Spring Contact'||c.type==='Pogo Pin'?'高度為自由高度（未壓縮）；組裝後的工作高度請依料號 datasheet 與機構間隙確認。':''}${P.isEdgeMount(c)?'此接口須貼齊板邊、開口朝外：在 Placement 以旋轉決定開口方向（0° 上、90° 右、180° 下、270° 左），選取後可按「貼齊最近板邊」。':['SIM Card Slot','SD Card Slot'].includes(c.type)?'旋轉決定插卡方向（開口朝向 0° 上、90° 右、180° 下、270° 左）。':''}`));
     }
-    if(!P.isScrewHole(c)&&!P.rfConnectorKind?.(c)&&!P.ioVariants[c.type]){
+    if(!P.isScrewHole(c)&&!P.isCutout(c)&&!P.rfConnectorKind?.(c)&&!P.ioVariants[c.type]){
       panel.append(text('h3','section-title','散熱片 / HEAT SINK'));
       const preset=P.heatsinkPresets.find(([,, th,h])=>th===c.heatsinkThetaSa&&(th===null||h===c.heatsinkHeightMm))?.[0]??(c.heatsinkThetaSa===null?'none':'custom');
       field(panel,'散熱方案',preset,value=>{const p=P.heatsinkPresets.find(x=>x[0]===value);if(p)P.update(c.id,{heatsinkThetaSa:p[2],heatsinkHeightMm:p[3]},'thermal-update');render();},{name:'heatsinkPreset',commit:true,choices:[...P.heatsinkPresets.map(([k,label,th])=>[k,th===null?label:`${label} · θsa ≈ ${th} °C/W`]),...(preset==='custom'?[['custom','自訂']]:[])]});
@@ -180,6 +181,17 @@
       const head=field(panel,'螺絲頭高度 (mm)',c.icThickness,(value,input)=>apply({icThickness:value},input),{name:'icThickness',number:true,min:.1,max:1000,step:.1,commit:true});
       for(const input of [hole,pad,head])input.addEventListener('blur',()=>{input.value=c[input.name];input.setCustomValidity('');});
       panel.append(text('p','inspector-note','鑽孔直徑依 ISO 273 精密級間隙孔預設；焊墊／禁佈直徑即 Placement 的圓形佔位（同時用於螺絲頭座面）。鎖孔為貫穿孔，固定佔用背面相同位置；擺放面代表螺絲頭所在面，螺絲頭高度計入該面最高元件。'));
+    }else if(P.isCutout(c)){
+      panel.append(text('h3','section-title','撈空區 / CUTOUT'));
+      const apply=(changes,input)=>{const ok=P.update(c.id,changes,'ic-size');if(!ok&&input){input.setCustomValidity('數值無效，或撈空區超出板外型、會碰到其他元件（含禁佈間距）。');input.reportValidity();}else input?.setCustomValidity('');return ok;};
+      field(panel,'形狀',c.cutoutShape,value=>{const d=Math.min(c.icWidth,c.icHeight);if(!apply(value==='circle'?{cutoutShape:value,icWidth:d,icHeight:d}:{cutoutShape:value}))P.warn('無法切換形狀：會碰到其他元件或超出板外型。');render();},{name:'cutoutShape',commit:true,choices:P.cutoutShapes});
+      const dims=text('div','field-row',''),inputs=[];
+      if(c.cutoutShape==='circle')inputs.push(field(dims,'直徑 Ø (mm)',c.icWidth,(value,input)=>{if(apply({icWidth:value,icHeight:value},input))render();},{name:'icWidth',number:true,min:.3,max:1000,step:.1,commit:true}));
+      else for(const [key,label] of [['icWidth','長 (mm)'],['icHeight','寬 (mm)']])inputs.push(field(dims,label,c[key],(value,input)=>{if(apply({[key]:value},input))render();},{name:key,number:true,min:.3,max:1000,step:.1,commit:true}));
+      if(c.cutoutShape==='round')inputs.push(field(dims,'圓角 R (mm)',c.cutoutRadius,(value,input)=>apply({cutoutRadius:value},input),{name:'cutoutRadius',number:true,min:0,max:500,step:.1,commit:true}));
+      inputs.push(field(dims,'元件禁佈間距 (mm)',c.cutoutClearance,(value,input)=>apply({cutoutClearance:value},input),{name:'cutoutClearance',number:true,min:0,max:50,step:.1,commit:true}));
+      panel.append(dims);for(const input of inputs)input.addEventListener('blur',()=>{input.value=c[input.name];input.setCustomValidity('');});
+      panel.append(text('p','inspector-note',`撈空區貫穿電路板：放在 Top 或 Bottom 效果相同，兩面相同位置都不能擺元件，元件需與孔邊保持禁佈間距（預設 0.5 mm）。2D／3D 會把板子挖空；發熱評估會移除這塊板材（熱只能繞過孔傳導）；PRD 功率密度改用扣除撈空後的淨面積。圓角 R 超過短邊一半時以短邊一半計算。`));
     }else{
       panel.append(text('h3','section-title','元件封裝'));
       if(P.isPassive(c))field(panel,'元件值 / 規格',c.componentValue,value=>P.update(c.id,{componentValue:value}),{name:'componentValue',placeholder:c.type==='R'?'例如 10 kΩ ±1%':c.type==='L'?'例如 10 µH':'例如 100 nF / 50 V'});

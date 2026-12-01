@@ -30,7 +30,7 @@
   // a bottom-mounted part mirrors z about the board centre (z' = t - z).
   const GOLD='#d9b45a',GOLD_DARK='#b8923c',COPPER='#c98a4b',STEEL='#c9cfd6',PTFE='#f2f0ea',LCP='#e6dcc2';
   P.rfConnectorKind=c=>c?.type==='SMA Edge Mount'?'sma':c?.type==='IPEX'?'ipex':null;
-  P.ioKind=c=>({'Shield Can':'shield','Power Jack':'power','RJ45 Jack':'rj45','USB Receptacle':'usb','HDMI Receptacle':'hdmi','SIM Card Slot':'sim','SD Card Slot':'sd'})[c?.type]||null;
+  P.ioKind=c=>({'Shield Can':'shield','Power Jack':'power','RJ45 Jack':'rj45','USB Receptacle':'usb','HDMI Receptacle':'hdmi','SIM Card Slot':'sim','SD Card Slot':'sd','Spring Contact':'spring','Pogo Pin':'pogo','FPC Connector':'fpc','Tact Switch':'switch','Battery Connector':'battery'})[c?.type]||null;
   const STEEL2='#c3c9d0',DARK='#121417',GOLD2='#e0bd55';
   // I/O connector / card-slot models. Edge parts (RJ45, USB, HDMI): v=0 is the board edge, the mating face
   // sits slightly beyond it (v<0). Card slots: origin at the centre, card opening on the −v side.
@@ -47,6 +47,121 @@
     const shellTop=(f,tabs,embossInset)=>{for(const u of tabs)top('Spring tab',u-.6*su,u+.6*su,-f+.4,-f+2.2*Math.min(1,L/8),'#8f98a3');
       if(embossInset)top('Emboss',-W/2+embossInset,W/2-embossInset,-f+Math.min(4,L*.3),L-Math.min(2,L*.15),'#b3bac2');
       top('Seam',-.12,.12,Math.min(4,L*.3),L-.4,'#9aa3ad',.025);};
+    // Flat marking at an explicit height above the board top (for faces lower than the part's full height).
+    const flat=(name,u0,u1,v0,v1,z,color,opacity)=>parts.push({type:'decal',plane:'top',name,u0,u1,v0,v1,z:t+z,color,...(opacity!==undefined?{opacity}:{})});
+    const post=(name,uc,vc,r,z0,z1,color)=>parts.push({type:'vcyl',name,uc,vc,r,inner:0,pin:0,z0:t+z0,z1:t+z1,color});
+    // Bent spring arm: a flat base at the back, a stepped (stair-approximated) arm rising toward −v, a contact dome.
+    const springArm=(u0,u1,v0,v1,h,color,dark)=>{const baseL=(v1-v0)*.42,steps=4,armL=(v1-v0)*.5,th=Math.min(.15,h*.2);
+      box('Spring base',u0,u1,v1-baseL,v1,0,th,color);
+      for(let i=0;i<steps;i++){const b1=v1-baseL-i*armL/steps,b0=b1-armL/steps,z1=th+(h-th)*(i+1)/steps;box('Spring arm',u0+.2,u1-.2,b0,b1,z1-th,z1,color);}
+      const tipV=v1-baseL-armL;box('Spring tip',u0+.2,u1-.2,v0,tipV,h*.45,h*.45+th,color);
+      const cv=v1-baseL-armL+armL/steps/2;flat('Contact dome',-Math.min(.35,(u1-u0)*.18)+(u0+u1)/2,Math.min(.35,(u1-u0)*.18)+(u0+u1)/2,cv-.3,cv+.3,h,dark);};
+    if(kind==='spring'){
+      const gold=key==='ant',metal=gold?GOLD2:'#c9d0d8',dark=gold?'#9c7a2c':'#7d868f';
+      pad(-W/2,W/2,L/2-L*.45,L/2);
+      springArm(-W/2,W/2,-L/2,L/2,H,metal,dark);
+      return {kind:'spring',origin:'center',overhang:0,parts};
+    }
+    if(kind==='pogo'){
+      const n=variant[6]||2,pitch=variant[7]||2.54,us=i=>(i-(n-1)/2)*pitch*su;
+      if(key.startsWith('t')){const r=Math.min(pitch*.38,L*.35);for(let i=0;i<n;i++){pad(us(i)-r,us(i)+r,-r,r);post('Target pad',us(i),0,r,0,H,GOLD2);}
+        flat('Silkscreen',-W/2,W/2,L/2-.15,L/2,.01,'#e8edf2');flat('Silkscreen',-W/2,W/2,-L/2,-L/2+.15,.01,'#e8edf2');
+        return {kind:'pogo',origin:'center',overhang:0,parts};}
+      const bodyH=H*.45,rb=Math.min(.75,pitch*.32),rp=Math.min(.45,pitch*.19);
+      for(let i=0;i<n;i++)pad(us(i)-rb,us(i)+rb,-rb,rb);
+      box('Insulator',-W/2,W/2,-L/2,L/2,0,bodyH,'#1e2227');
+      for(let i=0;i<n;i++){post('Barrel',us(i),0,rb,bodyH,H-.6,GOLD2);post('Plunger',us(i),0,rp,H-.6,H,'#f3d985');}
+      flat('Pin-1 mark',us(0)-rb-.5,us(0)-rb-.15,-L/2+.3,-L/2+.65,bodyH,'#e8edf2');
+      return {kind:'pogo',origin:'center',overhang:0,parts};
+    }
+    if(kind==='fpc'){
+      const n=variant[6]||10,pitch=variant[7]||.5,flip=key.startsWith('zif0'),slide=key.startsWith('slide'),lif=key.startsWith('lif'),span=(n-1)*pitch*su;
+      for(let i=0;i<n;i++){const u=-span/2+i*pitch*su;pad(u-pitch*su*.16,u+pitch*su*.16,L/2-.3,L/2+.45);}
+      for(const sgn of [-1,1])pad(sgn*(W/2-.55)-.45,sgn*(W/2-.55)+.45,-L/2+.3,-L/2+1.5);
+      const bodyTop=lif?H:H*.72,bodyBack=flip?L/2-L*.38:L/2;
+      box('Housing',-W/2,W/2,slide?-L/2+1:-L/2,bodyBack,0,bodyTop,LCP);
+      if(slide){box('Slider (actuator)',-W/2+.15,W/2-.15,-L/2,-L/2+1,0,H,'#3b2a1e');front(L/2,'FPC slot',-(span/2+pitch),span/2+pitch,.25*H,.5*H,DARK);}
+      else front(L/2,'FPC slot',-(span/2+pitch),span/2+pitch,.22*bodyTop,.58*bodyTop,DARK);
+      if(flip){box('Actuator (flip-lock)',-W/2+.25,W/2-.25,bodyBack,L/2,0,H,'#3b2a1e');flat('Actuator grip',-W/2+.6,W/2-.6,L/2-.45,L/2-.2,H,'#5a4433');}
+      flat('Contacts',-span/2,span/2,-L/2+(slide?1.2:.35),Math.min(bodyBack,L/2)-.35,bodyTop,'#d9c48a',.55);
+      return {kind:'fpc',origin:'center',overhang:0,parts};
+    }
+    if(kind==='switch'){
+      if(key==='side-phone'){const f=.45;
+        // Thin phone side key: low steel-cased body, flat rectangular plunger poking out of the board edge.
+        for(const sgn of [-1,1]){pad(sgn*(W/2+.15)-.35,sgn*(W/2+.15)+.35,L*.15,L*.45);pad(sgn*(W/2+.15)-.35,sgn*(W/2+.15)+.35,L*.6,L*.9);}
+        box('Body',-W/2,W/2,0,L,0,H*.45,'#202326');box('Cover',-W/2,W/2,0,L,H*.45,H,STEEL2);
+        box('Plunger',-W*.3,W*.3,-f,0,H*.25,H*.75,'#2a2e33');
+        flat('Cover stamp',-W/2+.35,W/2-.35,L*.3,L-.35,H,'#aeb6bf');
+        return {kind:'switch',origin:'edge',overhang:f,parts};}
+      if(key.startsWith('side-')){
+        // Right-angle (DIP side-entry) tact switch: body on the board, square actuator sticking out past the edge,
+        // through-hole legs (pads on both faces).
+        const big=key==='side-12',f=big?3.5:1.8,cap=big?3.8:3.4,cz=H*.52;
+        for(const sgn of [-1,1]){pad(sgn*(W/2-.9)-.7,sgn*(W/2-.9)+.7,L*.45-.7,L*.45+.7,true);pad(sgn*2.25-.6,sgn*2.25+.6,L-1.3,L-.1,true);}
+        box('Body',-W/2,W/2,0,L,0,H,'#202326');box('Cover',-W/2+.25,W/2-.25,.1,L*.55,H-.05,H,STEEL2);
+        box('Actuator stem',-cap*.35,cap*.35,-f*.4,0,cz-cap*.3,cz+cap*.3,'#3a3f45');
+        box('Actuator',-cap/2,cap/2,-f,-f*.4,cz-cap/2,cz+cap/2,'#141618');
+        front(f,'Actuator face',-cap/2+.35,cap/2-.35,cz-cap/2+.35,cz+cap/2-.35,'#24272b');
+        flat('Body mould',-W/2+.8,W/2-.8,L*.6,L-.8,H,'#2c3036');
+        return {kind:'switch',origin:'edge',overhang:f,parts};}
+      if(key==='side'){const f=.9;
+        for(const [u,v] of [[-W/2-.3,L*.25],[W/2+.3,L*.25],[-W/2-.3,L*.8],[W/2+.3,L*.8]])pad(u-.45,u+.45,v-.45,v+.45);
+        box('Body',-W/2,W/2,0,L,0,H*.55,'#202326');box('Cover',-W/2,W/2,0,L,H*.55,H,STEEL2);
+        box('Actuator',-W*.22,W*.22,-f,0,H*.3,H*.78,'#1d2024');
+        flat('Cover stamp',-W/2+.5,W/2-.5,L*.35,L-.5,H,'#aeb6bf');
+        return {kind:'switch',origin:'edge',overhang:f,parts};}
+      const bodyH=H*(key==='6x6'?.7:.6);
+      for(const [su2,sv2] of [[-1,-1],[1,-1],[-1,1],[1,1]]){const u=su2*(W/2+.35),v=sv2*(L/2-L*.22);pad(u-.5,u+.5,v-.4,v+.4);}
+      box('Base',-W/2,W/2,-L/2,L/2,0,bodyH*.55,'#202326');box('Cover',-W/2,W/2,-L/2,L/2,bodyH*.55,bodyH,STEEL2);
+      for(const [su2,sv2] of [[-1,-1],[1,-1],[-1,1],[1,1]])flat('Cover rivet',su2*W*.36-.3,su2*W*.36+.3,sv2*L*.36-.3,sv2*L*.36+.3,bodyH,'#8f98a3');
+      post('Plunger',0,0,Math.min(W,L)*.28,bodyH,H,'#1d2024');
+      return {kind:'switch',origin:'center',overhang:0,parts};
+    }
+    if(kind==='battery'){
+      if(['ph2','zh15','sh10'].includes(key)){const n=variant[6]||2,pitch=variant[7]||2,us=i=>(i-(n-1)/2)*pitch*su;
+        for(let i=0;i<n;i++)pad(us(i)-.4,us(i)+.4,L/2-1.2,L/2+.4);
+        for(const sgn of [-1,1])pad(sgn*(W/2+.1)-.5,sgn*(W/2+.1)+.5,-L/2+.6,-L/2+2);
+        box('Housing',-W/2,W/2,-L/2,L/2,0,H,'#efece4');
+        front(L/2,'Wire entry',-W/2+.45,W/2-.45,.18*H,.82*H,'#2a2622');
+        for(let i=0;i<n;i++)front(L/2,'Contact',us(i)-.28,us(i)+.28,.38*H,.62*H,GOLD2);
+        top('Latch',-W*.22,W*.22,-L/2+.3,-L/2+1.4,'#d9d5cb');
+        top('+ polarity',us(0)-.35,us(0)+.35,L/2-1.9,L/2-1.2,'#d6403a');top('− polarity',us(n-1)-.35,us(n-1)+.35,L/2-1.9,L/2-1.2,'#20242a');
+        return {kind:'battery',origin:'center',overhang:0,parts};}
+      if(key.startsWith('btb')){
+        // Phone battery board-to-board receptacle: two signal rows, wide power terminals at both ends; the battery
+        // pack's FPC plug mates from above into the cavity around the centre island.
+        const n=variant[6]||6,pitch=variant[7]||.4,per=Math.ceil(n/2),span=(per-1)*pitch*su,end=Math.min(1,W*.18);
+        for(let i=0;i<per;i++){const u=-span/2+i*pitch*su;pad(u-pitch*su*.18,u+pitch*su*.18,-L/2-.25,-L/2+.35);pad(u-pitch*su*.18,u+pitch*su*.18,L/2-.35,L/2+.25);}
+        for(const sgn of [-1,1])pad(sgn>0?W/2-end:-W/2-.15,sgn>0?W/2+.15:-W/2+end,-L/2+.25,L/2-.25);
+        box('Housing',-W/2,W/2,-L/2,L/2,0,H,'#2b2f35');
+        top('Mating cavity',-W/2+end*.55,W/2-end*.55,-L/2+.35,L/2-.35,'#0e1013');top('Centre island',-span/2-.15,span/2+.15,-.28,.28,'#3a4048');
+        for(let i=0;i<per;i++){const u=-span/2+i*pitch*su;top('Contact',u-pitch*su*.15,u+pitch*su*.15,-L/2+.4,-.36,GOLD2);top('Contact',u-pitch*su*.15,u+pitch*su*.15,.36,L/2-.4,GOLD2);}
+        for(const sgn of [-1,1])top('Power terminal',sgn>0?W/2-end:-W/2+end*.25,sgn>0?W/2-end*.25:-W/2+end,-L/2+.3,L/2-.3,'#c9cfd6');
+        top('+ polarity',-W/2+end*.35,-W/2+end*.85,-L/2+.05,-L/2+.25,'#d6403a');
+        return {kind:'battery',origin:'center',overhang:0,parts};}
+      if(key.startsWith('blade')){
+        // Blade-type phone battery connector: the pack's flat contacts press against spring blades on the −v face.
+        const n=variant[6]||3,pitch=variant[7]||2.5,us=i=>(i-(n-1)/2)*pitch*su,bw=Math.min(1.1,pitch*su*.42);
+        for(let i=0;i<n;i++)pad(us(i)-.55,us(i)+.55,L/2-1.6,L/2+.3);
+        for(const sgn of [-1,1])pad(sgn*(W/2+.2)-.6,sgn*(W/2+.2)+.6,-L/2+.8,-L/2+2.4);
+        box('Housing',-W/2,W/2,-L/2+.8,L/2,0,H,'#1d2024');
+        for(let i=0;i<n;i++){box('Blade guide',us(i)-bw/2-.3,us(i)+bw/2+.3,-L/2+.55,-L/2+.8,.35,H-.35,'#0b0c0e');box('Spring blade',us(i)-bw/2,us(i)+bw/2,-L/2,-L/2+.55,H*.3,H*.72,GOLD2);}
+        top('+ polarity',us(0)-.4,us(0)+.4,L/2-1.2,L/2-.5,'#d6403a');top('− polarity',us(n-1)-.4,us(n-1)+.4,L/2-1.2,L/2-.5,'#e8edf2');
+        return {kind:'battery',origin:'center',overhang:0,parts};}
+      if(key==='clip'){const gap=W*.12;
+        for(const [u0,u1,color] of [[-W/2,-gap/2,GOLD2],[gap/2,W/2,'#c9d0d8']]){pad(u0,u1,L/2-L*.45,L/2);springArm(u0,u1,-L/2,L/2,H,color,'#7d868f');}
+        flat('+ mark',-W/4-.4,-W/4+.4,L/2-.35,L/2-.1,.16,'#d6403a');flat('− mark',W/4-.4,W/4+.4,L/2-.35,L/2-.1,.16,'#20242a');
+        return {kind:'battery',origin:'center',overhang:0,parts};}
+      const coinH=key==='cr2032'?3.2:2,base=.6,r=Math.max(1,Math.min(W/2-.6,L/2-.6,key==='cr2032'?10:6.25));
+      pad(-2,2,-2,2);for(const sgn of [-1,1])pad(sgn*(W/2+.3)-1,sgn*(W/2+.3)+1,-1.6,1.6);
+      box('Holder base',-W/2,W/2,-L/2,L/2,0,base,'#1d2024');
+      post('Coin cell',0,0,r,base,base+coinH,'#c9cfd6');
+      box('Retaining clip',-W*.16,W*.16,-L/2,-L/2+L*.55,base+coinH,Math.max(base+coinH+.25,H),STEEL2);
+      for(const sgn of [-1,1])box('Side contact',sgn>0?W/2-1.2:-W/2,sgn>0?W/2:-W/2+1.2,-1.5,1.5,0,base+coinH*.8,STEEL2);
+      flat('+ (cell top)',-1.1,1.1,L*.3-.18,L*.3+.18,base+coinH,'#3b4249');flat('+ (cell top)',-.18,.18,L*.3-1.1,L*.3+1.1,base+coinH,'#3b4249');
+      return {kind:'battery',origin:'center',overhang:0,parts};
+    }
     if(kind==='shield'){
       const {wall,lid}=P.shieldRules,two=c.shieldStyle==='two',op=c.shieldSeeThrough?.3:1,NICKEL='#b9c1ca';
       // Solder fence: pad segments along the wall line.

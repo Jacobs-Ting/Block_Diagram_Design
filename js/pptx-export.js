@@ -263,7 +263,7 @@
       {type:'table',x:1.15,y:4.55,cols:[2.6,2.6,2.6,2.6],size:12,headerFill:'203D55',border:'2A3542',rows:[
         ['方塊','連線','已擺放 IC','RF 路徑'],
         [{text:String(s.components.length),fill:'172331',color:'FFFFFF',size:20,bold:true},{text:String(s.connections.length),fill:'172331',color:'FFFFFF',size:20,bold:true},{text:`${s.placements.length} / ${s.components.length}`,fill:'172331',color:'FFFFFF',size:20,bold:true},{text:String(rows.length),fill:'172331',color:'FFFFFF',size:20,bold:true}]],heights:[.38,.62]},
-      {type:'shape',x:1.15,y:6.55,w:11,h:.35,text:`匯出時間 ${date}  ·  PCB ${s.board.width} × ${s.board.height} × ${s.board.thickness} mm`,size:11,color:'8291A3',inset:0}
+      {type:'shape',x:1.15,y:6.55,w:11,h:.35,text:`匯出時間 ${date}  ·  PCB ${P.boardGeom?P.boardGeom.label(s.board):s.board.width+' × '+s.board.height+' mm'} · 板厚 ${s.board.thickness} mm`,size:11,color:'8291A3',inset:0}
     ]});
 
     // Contents placeholder (filled once all section page numbers are known)
@@ -281,7 +281,7 @@
     mark('PCB 擺件','Top／Bottom 俯視擺放與 IC 清單');
     for(const face of ['top','bottom']){
       const img=images[face],list=placementRows(face),count=list.length-1,label=face==='top'?'Top 上表面':'Bottom 下表面';
-      const subtitle=`PCB ${s.board.width} × ${s.board.height} mm · 板厚 ${s.board.thickness} mm · ${label} ${count} 顆 · Top 最高 ${highest('top')} mm / Bottom 最高 ${highest('bottom')} mm · 整體高度 ${Number((s.board.thickness+highest('top')+highest('bottom')).toFixed(3))} mm`;
+      const subtitle=`PCB ${P.boardGeom?P.boardGeom.label(s.board):s.board.width+' × '+s.board.height+' mm'} · 板厚 ${s.board.thickness} mm · ${label} ${count} 顆 · Top 最高 ${highest('top')} mm / Bottom 最高 ${highest('bottom')} mm · 整體高度 ${Number((s.board.thickness+highest('top')+highest('bottom')).toFixed(3))} mm`;
       const cols=[1.4,.72,.8,.75,.45,.48],size=9,pages=paginate(list,cols,size,5.25);
       pages.forEach((page,i)=>{
         const els=[fitImage(img,.45,1.15,7.6,5.55),{type:'shape',x:.45,y:6.74,w:7.6,h:.32,text:face==='bottom'?'俯視座標同 Top（由上方透視，未鏡像）；原點為左上角。虛線為原設計連線。':'原點為左上角；虛線為原設計連線，橘色虛框為 Keep Out 範圍。',size:9,color:'6B7A8C',inset:0}];

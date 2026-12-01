@@ -25,6 +25,7 @@
     raw.components.forEach(c=>{if(c.powerW===undefined)c.powerW=P.parsePowerW(c.power);});
     raw.components.forEach(c=>{if(P.isShield?.(c)){c.shieldStyle=c.shieldStyle??'one';c.shieldSeeThrough=c.shieldSeeThrough??false;}});
     raw.components.forEach(c=>{if(P.ioVariants?.[c.type]&&c.connectorVariant===undefined)c.connectorVariant=P.ioVariants[c.type][0][0];});
+    raw.components.forEach(c=>{if(P.isCutout?.(c)){c.cutoutShape=c.cutoutShape??'round';c.cutoutRadius=c.cutoutRadius??1;c.cutoutClearance=c.cutoutClearance??.5;}if(P.cableEntry?.(c))c.cableClearance=c.cableClearance??5;});
     raw.components.forEach(c=>{for(const [key,value] of Object.entries(P.componentExtraDefaults))if(c[key]===undefined)c[key]=value;if(!P.validComponentExtras(c))throw new Error('Keep Out、CPU 或記憶體規格無效。');});
     const componentIds=new Set(raw.components.map(c=>c.id));
     raw.ports.forEach(port=>{claim(port);if(!P.validRfPort(port))throw new Error('RF Port Loss／Max Level 無效。');if(!componentIds.has(port.componentId)||!P.sides.includes(port.side)||!P.interfaces.includes(port.type))throw new Error('Port 參照或類型無效。');});
@@ -33,6 +34,7 @@
     raw.lines.forEach(line=>{claim(line);if(!['x1','y1','x2','y2'].every(key=>Number.isFinite(line[key]))||!['none','start','end','both'].includes(line.arrows))throw new Error('直線物件無效。');});
     raw.textBoxes.forEach(box=>{claim(box);box.textColor=box.textColor||'#dce5ee';box.backgroundColor=box.backgroundColor||'#172331';box.borderColor=box.borderColor||'#60778b';box.fontFamily=box.fontFamily||'Segoe UI';box.fontSize=box.fontSize||16;if(typeof box.text!=='string'||!['x','y','width','height','fontSize'].every(key=>Number.isFinite(box[key]))||box.width<80||box.height<40||box.fontSize<8||box.fontSize>96||!P.fonts.includes(box.fontFamily)||![box.textColor,box.backgroundColor,box.borderColor].every(color=>/^#[0-9a-f]{6}$/i.test(color)))throw new Error('文字框資料無效。');});
     if(!raw.board||!['width','height'].every(k=>Number.isFinite(raw.board[k])&&raw.board[k]>=10&&raw.board[k]<=1000))throw new Error('PCB 尺寸無效。');
+    raw.board.shape=raw.board.shape??'rect';raw.board.cornerRadius=raw.board.cornerRadius??0;if(P.boardGeom&&!P.boardGeom.validBoard(raw.board))throw new Error('PCB 外型無效：外型須為矩形／圓角矩形／圓形，圓角 R 不可超過短邊一半，圓形板寬高須相同。');
     raw.board.thickness=raw.board.thickness??1.6;
     if(!Number.isFinite(raw.board.thickness)||raw.board.thickness<0.1||raw.board.thickness>100)throw new Error('PCB 板厚須為 0.1–100 mm。');
     // Migrate existing projects: use the old placement dimensions when no IC dimensions were stored.

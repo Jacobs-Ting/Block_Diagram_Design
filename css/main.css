@@ -20,3 +20,7 @@
 .pa-readout{border:1px solid #3d5a52;background:#13221f;border-radius:6px;padding:10px 12px;margin:4px 0 14px}.pa-row{display:flex;justify-content:space-between;gap:10px;font-size:11px;padding:3px 0;color:#9cacbd}.pa-row strong{color:var(--text);text-align:right;font-weight:600}.pa-warning{color:#ecad73;font-size:11px;line-height:1.6;margin:6px 0 0}
 .prd-subtitle{font-size:13px;margin:18px 0 0;color:var(--text)}
 .thermal-capacity{font-size:12px;line-height:1.7;color:#a9d8c8;border-left:3px solid #2f9e8a;padding:6px 10px;background:#12201c}.thermal-capacity.over{color:#ffc9b8;border-left-color:#e0703a;background:#2a1612}
+/* Board outline, cutouts and cable-entry zones */
+.pcb-keepout.cutout{fill:#f08a7e;stroke:#f08a7e;fill-opacity:.08}.pcb-keepout.cable{fill:#5fc8e8;stroke:#5fc8e8}
+.pcb-cutout{cursor:grab}.pcb-cutout.selected .pcb-cutout-edge{stroke:#fff}
+#board-radius-field[hidden],#board-height-field[hidden]{display:none}

@@ -12,7 +12,10 @@
     const previous=thermalCache?.result,result=P.thermal.solve(s,s.thermal,{initial:previous?.T});let image=null;
     try{const canvas=/jsdom/i.test(navigator.userAgent)?null:document.createElement('canvas'),ctx=canvas?.getContext&&canvas.getContext('2d');
       if(ctx&&result.totalW>0){canvas.width=result.nx;canvas.height=result.ny;const img=ctx.createImageData(result.nx,result.ny);
-        for(let k=0;k<result.T.length;k++){const [r,g,bl]=P.thermal.tempColor(result.ambientC+result.T[k]);img.data.set([r,g,bl,255],k*4);}
+        // Off-board / cutout cells borrow their nearest board neighbour so the smoothed image has no cold fringe at the clip edge.
+        const T=Float64Array.from(result.T),known=Uint8Array.from(result.solid||T.map(()=>1)),{nx,ny}=result;
+        for(let pass=0;pass<4;pass++){const add=[];for(let k=0;k<T.length;k++){if(known[k])continue;let sum=0,n=0;const i=k%nx;for(const q of [i>0?k-1:-1,i<nx-1?k+1:-1,k-nx,k+nx])if(q>=0&&q<T.length&&known[q]){sum+=T[q];n++;}if(n)add.push([k,sum/n]);}for(const [k,v] of add){T[k]=v;known[k]=1;}}
+        for(let k=0;k<T.length;k++){const [r,g,bl]=P.thermal.tempColor(result.ambientC+T[k]);img.data.set([r,g,bl,255],k*4);}
         ctx.putImageData(img,0,0);image=canvas.toDataURL('image/png');}}catch{image=null;}
     thermalCache={key,result,image};return thermalCache;
   }
@@ -47,7 +50,7 @@
     if(active)panel.querySelector(`[name="${active}"]`)?.focus();
   }
   function render(selected=selection){
-    selection=selected;svg.replaceChildren();const faces=[],bottomFaces=[],boardFaces=[],points=[],b=P.state.board;
+    selection=selected;svg.replaceChildren();const faces=[],bottomFaces=[],boardFaces=[],points=[],b=P.state.board;let boardClip='';
     function box(x,y,w,h,z,height,color,id,label,isPad=false,mount='top'){
       const vertices=[[x,y,z],[x+w,y,z],[x+w,y+h,z],[x,y+h,z],[x,y,z+height],[x+w,y,z+height],[x+w,y+h,z+height],[x,y+h,z+height]].map(v=>project(...v));points.push(...vertices);
       for(const [i,indices] of [[0,[0,3,2,1]],[1,[0,1,5,4]],[2,[1,2,6,5]],[3,[2,3,7,6]],[4,[3,0,4,7]],[5,[4,5,6,7]]]){
@@ -58,7 +61,19 @@
         (id?(mount==='bottom'?bottomFaces:faces):boardFaces).push({depth:ps.reduce((s,p)=>s+p.depth,0)/4,node:g});
       }
     }
-    box(0,0,b.width,b.height,0,b.thickness,'#28775e',null,'PCB');
+    // Board slab: outline (rectangle / rounded rectangle / circle) with through cutouts. Every loop is convex, so
+    // walls are back-face culled; the visible face (top or bottom) is painted last with the cutouts as holes.
+    const G=P.boardGeom,cuts=G.cutouts(),outlineLoops=[{pts:G.points(G.region(b),12),hole:false},...cuts.map(z=>({pts:G.points(z,10),hole:true}))];
+    const camera=[Math.sin(yaw)*Math.sin(tilt),Math.cos(yaw)*Math.sin(tilt)],aboveBoard=Math.cos(tilt)>=0;
+    for(const loop of outlineLoops){const q=loop.pts,n=q.length,cx=q.reduce((sum,p)=>sum+p[0],0)/n,cy=q.reduce((sum,p)=>sum+p[1],0)/n;
+      for(let i=0;i<n;i++){const a=q[i],c2=q[(i+1)%n],mx=(a[0]+c2[0])/2,my=(a[1]+c2[1])/2;let nx=c2[1]-a[1],ny=-(c2[0]-a[0]);if(nx*(mx-cx)+ny*(my-cy)<0){nx=-nx;ny=-ny;}if(loop.hole){nx=-nx;ny=-ny;}
+        const len=Math.hypot(nx,ny)||1,facing=(nx*camera[0]+ny*camera[1])/len;if(facing<=1e-9)continue;
+        const ps=[[a[0],a[1],0],[c2[0],c2[1],0],[c2[0],c2[1],b.thickness],[a[0],a[1],b.thickness]].map(v=>project(...v));points.push(...ps);
+        const g=node('g',{'pointer-events':'none'}),pts=ps.map(p=>`${p.x},${p.y}`).join(' ');g.append(node('polygon',{points:pts,fill:loop.hole?'#1f5c49':'#28775e',stroke:'#102d32','stroke-width':.05}),node('polygon',{points:pts,fill:'#000',opacity:.12+.3*(1-facing)}));
+        boardFaces.push({depth:-1e6+ps.reduce((sum,p)=>sum+p.depth,0)/4,node:g});}}
+    {const z=aboveBoard?b.thickness:0,d=outlineLoops.map(l=>'M'+l.pts.map(([x,y])=>{const p=project(x,y,z);return `${p.x} ${p.y}`;}).join('L')+'Z').join('');for(const [x,y] of outlineLoops[0].pts)points.push(project(x,y,z));
+      const g=node('g',{'data-layer':'board-face'});g.append(node('path',{d,'fill-rule':'evenodd',fill:'#28775e',stroke:'#102d32','stroke-width':.18}),node('path',{d,'fill-rule':'evenodd',fill:aboveBoard?'#ffffff':'#000000',opacity:aboveBoard?.06:.3,'pointer-events':'none'}),node('title',{},`PCB ${G.label(b)}${cuts.length?` · ${cuts.length} 個撈空區`:''}`));
+      boardFaces.push({depth:1e6,node:g});boardClip=d;}
     const PTFE3='#f2f0ea';
     const N=24,ring=(cx,cy,r,z)=>Array.from({length:N},(_,i)=>project(cx+r*Math.cos(2*Math.PI*i/N),cy+r*Math.sin(2*Math.PI*i/N),z));
     function disc(cx,cy,r,z,color,mount,id,label){const ps=ring(cx,cy,r,z);points.push(...ps);const g=node('g',id?{'data-component':id,class:'pcb-solid'}:{'pointer-events':'none'});g.append(node('polygon',{points:ps.map(p=>`${p.x},${p.y}`).join(' '),fill:color,stroke:id&&id===selected?'#fff':'#102d32','stroke-width':id&&id===selected?.4:.12}));if(id)g.append(node('title',{},label));(mount==='bottom'?bottomFaces:faces).push({depth:ps.reduce((s,p)=>s+p.depth,0)/N,node:g});}
@@ -71,6 +86,10 @@
     }
     for(const p of P.state.placements){
       const c=P.component(p.componentId);if(!c)continue;
+      // Cutouts are holes in the slab; a dashed outline on the mounting face keeps them selectable.
+      if(P.isCutout(c)){const z=P.boardGeom.cutoutRegion(p,c),mount=p.side||'top',zz=mount==='bottom'?-.03:b.thickness+.03,ps=P.boardGeom.points(z,10).map(([x,y])=>project(x,y,zz));
+        const g=node('g',{'data-component':c.id,class:'pcb-solid pcb-cutout-3d'});g.append(node('polygon',{points:ps.map(q=>`${q.x},${q.y}`).join(' '),fill:'transparent',stroke:c.id===selected?'#ffffff':'#f08a7e','stroke-width':c.id===selected?.35:.22,'stroke-dasharray':'.8 .5'}),node('title',{},`${c.name}\n撈空區 ${p.width} × ${p.height} mm（貫穿）`));
+        (mount==='bottom'?bottomFaces:faces).push({depth:-1e5,node:g});continue;}
       const model=P.connectorModel(c,b.thickness);
       if(model){
         // Each part is a convex solid: cull faces pointing away from the camera, then paint parts back to front.
@@ -98,7 +117,7 @@
           else if(part.type==='vcyl'){const n=24,ang=i=>2*Math.PI*i/n,ring=(z,r)=>Array.from({length:n},(_,i)=>W(part.uc+r*Math.cos(ang(i)),part.vc+r*Math.sin(ang(i)),z));
             const A=ring(part.z0,part.r),B=ring(part.z1,part.r);
             for(let i=0;i<n;i++){const j=(i+1)%n;add([A[i],A[j],B[j],B[i]],part.color,.1+.28*(.5+.5*Math.cos(ang(i+.5)+yaw)));}
-            add([...A].reverse(),part.color,.3);add(B,part.color,0);add(ring(part.z1+.005,part.inner),'#2b3138',0,true);add(ring(part.z1+.01,part.pin),'#f0cf73',0,true);}
+            add([...A].reverse(),part.color,.3);add(B,part.color,0);if(part.inner>0)add(ring(part.z1+.005,part.inner),'#2b3138',0,true);if(part.pin>0)add(ring(part.z1+.01,part.pin),'#f0cf73',0,true);}
           const all=faces3.filter(f=>!f.line).flatMap(f=>f.pts),centre=[0,1,2].map(k=>all.reduce((sum,q)=>sum+q[k],0)/all.length);
           const facing=pts=>{const [a,b2,c2]=pts,u=[0,1,2].map(k=>b2[k]-a[k]),w=[0,1,2].map(k=>c2[k]-a[k]),nrm=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]],mid=[0,1,2].map(k=>pts.reduce((sum,q)=>sum+q[k],0)/pts.length);
             const out=nrm[0]*(mid[0]-centre[0])+nrm[1]*(mid[1]-centre[1])+nrm[2]*(mid[2]-centre[2]);return Math.sign(out||1)*(nrm[0]*view[0]+nrm[1]*view[1]+nrm[2]*view[2])>1e-9;};
@@ -151,13 +170,15 @@ const qw=q.rotation%180?q.height:q.width,qh=q.rotation%180?q.width:q.height,zt=m
       if(name==='board'&&thermalOn){
         const {result,image}=thermalResult();
         if(image&&result.totalW>0){const z=above?b.thickness+.02:-.02,o=project(0,0,z),ex=project(1,0,z),ey=project(0,1,z);
-          svg.append(node('image',{href:image,x:0,y:0,width:b.width,height:b.height,preserveAspectRatio:'none',opacity:.9,'pointer-events':'none','data-layer':'thermal-map',transform:`matrix(${ex.x-o.x} ${ex.y-o.y} ${ey.x-o.x} ${ey.y-o.y} ${o.x} ${o.y})`,style:'image-rendering:auto'}));}
+          const clipId='pcb3d-clip';const defs=node('defs',{});const cp=node('clipPath',{id:clipId});cp.append(node('path',{d:boardClip,'clip-rule':'evenodd'}));defs.append(cp);svg.append(defs);
+          const holder=node('g',{'clip-path':`url(#${clipId})`,'data-layer':'thermal-map-clip','pointer-events':'none'});svg.append(holder);
+          holder.append(node('image',{href:image,x:0,y:0,width:b.width,height:b.height,preserveAspectRatio:'none',opacity:.9,'pointer-events':'none','data-layer':'thermal-map',transform:`matrix(${ex.x-o.x} ${ex.y-o.y} ${ey.x-o.x} ${ey.y-o.y} ${o.x} ${o.y})`,style:'image-rendering:auto'}));}
       }
       if(name==='board'){
         const keepouts=node('g',{'data-layer':'keepouts','pointer-events':'none'}),face=above?'top':'bottom',z=above?b.thickness+.03:-.03;
         for(const placement of P.state.placements)for(const area of P.boardRules.zones(placement,P.component(placement.componentId)).filter(a=>a.side===face)){
-          const corners=[[area.x,area.y],[area.x+area.w,area.y],[area.x+area.w,area.y+area.h],[area.x,area.y+area.h]].map(([x,y])=>project(x,y,z));
-          const poly=node('polygon',{points:corners.map(p=>`${p.x},${p.y}`).join(' '),fill:area.kind==='same'?'#f5b85b':'#d68df1','fill-opacity':.12,stroke:area.kind==='same'?'#f5b85b':'#d68df1','stroke-width':.3,'stroke-dasharray':'1 .8'});keepouts.append(poly);
+          const corners=P.boardGeom.points(area,6).map(([x,y])=>project(x,y,z)),tone={same:'#f5b85b',opposite:'#d68df1',cutout:'#f08a7e',cable:'#5fc8e8'}[area.kind]||'#d68df1';
+          const poly=node('polygon',{points:corners.map(p=>`${p.x},${p.y}`).join(' '),fill:tone,'fill-opacity':.12,stroke:tone,'stroke-width':.3,'stroke-dasharray':'1 .8'});keepouts.append(poly);
         }
         if(keepouts.childNodes.length)svg.append(keepouts);
       }
