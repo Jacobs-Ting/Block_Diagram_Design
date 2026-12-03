@@ -32,3 +32,10 @@ test('Long tables paginate under the height limit and keep the header row',()=>{
   for(const page of pages){assert.deepEqual(page.rows[0],['A','B']);assert.ok(page.heights.reduce((a,b)=>a+b,0)<=3+page.heights[1]);}
   assert.equal(pages.reduce((n,p)=>n+p.rows.length-1,0),60);
 });
+test('PPTX report adds sub-board placement and two-board stack slides',()=>{
+  const P=setup();P.state.subBoard={...P.subBoardDefaults};const b2b=P.addComponent('B2B Connector'),la=P.addComponent('SoC',0,0,{name:'LA1234'});
+  const plug=P.addComponent('B2B Plug');P.state.placements.push({id:'b',componentId:b2b.id,x:40,y:30,width:b2b.icWidth,height:b2b.icHeight,rotation:0,side:'top'},{id:'q',componentId:plug.id,x:20,y:15,width:plug.icWidth,height:plug.icHeight,rotation:0,side:'bottom',board:'sub'},{id:'l',componentId:la.id,x:5,y:5,width:12,height:12,rotation:0,side:'top',board:'sub'});
+  const img={data:png,width:1,height:1},slides=P.pptx.reportSlides({architecture:img,top:img,bottom:img,'sub-top':img,'sub-bottom':img});
+  const xml=entries(P.pptx.build(slides,{title:'t'})),all=Object.keys(xml).filter(n=>/slides\/slide\d+\.xml$/.test(n)).map(n=>xml[n].toString('utf8')).join('');
+  for(const text of ['副板 Top 上表面','副板 Bottom 下表面','雙板堆疊 · B2B','板距（B2B 合高）','LA1234'])assert.ok(all.includes(text),text);
+});

@@ -63,19 +63,20 @@
     if(rows.some(r=>r.valid)&&ranges.some(r=>!r.frequencyMHz))missing.push('無法從天線／TRX 的 Frequency 欄位辨識工作頻率，請在第四頁 Link Budget（或本頁）填入工作頻率 (MHz)。');
     for(const issue of P.shieldCheck?.(state).issues||[])missing.push(`${issue}（Placement）`);
     for(const name of P.edgeMountIssues?.(state)||[])missing.push(`${name}：板邊接頭未貼齊板邊（Placement）`);
+    const stack=state.subBoard&&P.stackCheck?P.stackCheck(state):null;if(stack){for(const issue of stack.issues)missing.push(`雙板堆疊：${issue}（Placement）`);for(const clash of stack.clashes)missing.push(`雙板 Z 向干涉：${clash}（Placement）`);}
     const byCategory={};for(const c of comps)(byCategory[c.category]??=[]).push(c.name);
     // Power budget: typical / peak per part, conversion loss via efficiency, board density, thermal peak.
     const eff=(settings.powerEfficiencyPct??85)/100,placed=id=>state.placements.find(p=>p.componentId===id);
     const powerRows=comps.filter(c=>!P.isScrewHole?.(c)).map(c=>{const p=placed(c.id),area=p?p.width*p.height/100:null,q=P.componentPower?P.componentPower(c,rows):{supplyW:c.powerW,peakSupplyW:c.powerMaxW??c.powerW,heatW:c.powerW,source:c.powerW===null?'missing':'manual'},typ=q.supplyW,peak=q.peakSupplyW;
       if(q.source==='missing'&&!P.powerOptional?.(c))missing.push(`${c.name}：缺少典型功耗 (W)${c.type==='PA'?'，或 PA 的 Vcc／電流':''}`);
       if(q.pa)for(const w of q.pa.warnings)missing.push(`${c.name}（PA 模型）：${w}`);
-      return {c,typ,peak,heat:q.heatW,pa:q.pa||null,side:p?(p.side||'top'):null,density:p&&Number.isFinite(q.heatW)&&area>0?q.heatW/area:null,optional:!!P.powerOptional?.(c)};})
+      return {c,typ,peak,heat:q.heatW,pa:q.pa||null,side:p?(p.side||'top'):null,board:p?(p.board||'main'):null,density:p&&Number.isFinite(q.heatW)&&area>0?q.heatW/area:null,optional:!!P.powerOptional?.(c)};})
       .sort((a,b)=>(b.typ??-1)-(a.typ??-1));
     const heatTotal=powerRows.reduce((s,r)=>s+(r.heat??0),0),typTotal=powerRows.reduce((s,r)=>s+(r.typ??0),0),peakTotal=powerRows.reduce((s,r)=>s+(r.peak??0),0);
     const powerByCategory={};for(const r of powerRows){const g=powerByCategory[r.c.category]??={typ:0,peak:0,count:0};g.typ+=r.typ??0;g.peak+=r.peak??0;g.count++;}
     let thermal=null;if(P.thermal&&state.placements.length&&typTotal>0){const t=P.thermal.solve(state);if(t.totalW>0)thermal={peakC:t.peakC,hottest:t.parts.find(p=>p.power>0)?.name||t.parts[0]?.name,placedW:t.totalW};}
     const power={rows:powerRows,typTotal,heatTotal,peakTotal,pas:powerRows.filter(r=>r.pa),efficiency:eff,inputTyp:typTotal/eff,inputPeak:peakTotal/eff,densityWcm2:typTotal/((P.boardGeom?P.boardGeom.netArea(state):state.board.width*state.board.height)/100),byCategory:powerByCategory,thermal,filled:powerRows.filter(r=>r.typ!==null).length,required:powerRows.filter(r=>!r.optional).length};
-    return {processors,ddr,storage,rows,ranges,byCategory,power,missing:[...new Set(missing)],settings,
+    return {processors,ddr,storage,rows,ranges,byCategory,power,stack,missing:[...new Set(missing)],settings,
       totals:{ddrGB:ddr.reduce((s,m)=>s+(m.gb??0),0),storageGB:storage.reduce((s,m)=>s+(m.gb??0),0),bestKm:Math.max(0,...ranges.filter(r=>Number.isFinite(r.rangeKm)).map(r=>r.rangeKm))}};
   }
 
@@ -117,7 +118,13 @@
     body.replaceChildren();
 
     const sys=section('prd-system','1','系統組成','依方塊類別彙整第一頁架構圖。');
-    sys.append(table(['類別','數量','方塊'],Object.entries(a.byCategory).map(([k,v])=>[k,v.length,v.join('、')]),'第一頁尚無方塊。'));body.append(sys);
+    sys.append(table(['類別','數量','方塊'],Object.entries(a.byCategory).map(([k,v])=>[k,v.length,v.join('、')]),'第一頁尚無方塊。'));
+    if(a.stack){const st=a.stack,sb=P.state.subBoard,f=v=>v===null?pending(null):`${num(v,3)} mm`,pairTxt=x=>`${x.pair.rc?.name||'（缺母座）'} ⇄ ${x.pair.pc?.name||'（缺公座）'}${x.pair.rc?`（${x.pair.rc.b2bPins}P · 合高 ${x.pair.rc.b2bMatedHeight} mm）`:''}`;
+      sys.append(make('h3','雙板堆疊（B2B）','prd-subtitle'));sys.id='prd-system';
+      sys.append(table(['項目','內容'],[['主板',`${P.boardGeom.label(P.state.board)} · 板厚 ${P.state.board.thickness} mm`],['副板',`${P.boardGeom.label(sb)} · 板厚 ${sb.thickness} mm · 疊在主板${sb.stackSide==='top'?'上方（主板 Top 側）':'下方（主板 Bottom 側）'}`],
+        ['B2B 母座 ⇄ 公座',st.pairs.length?st.pairs.map(pairTxt).join('、'):pending(null)],['對插檢查（位置／P1／Pin 數／合高）',st.pairs.length?(()=>{const bad=st.pairs.filter(x=>!x.check.ok);return bad.length?make('span',bad.flatMap(x=>x.check.issues).join('；'),'budget-invalid'):make('span','✓ 全部對齊，P1 對上','budget-valid');})():pending(null)],['板距（B2B 合高）',f(st.gap)],['兩板間元件可用高度',st.allowance===null?pending(null):`${num(Math.max(0,st.allowance),3)} mm（已扣最小 Z 間隙 ${sb.minGapMm} mm）`],
+        ['副板相對主板偏移',`X ${num(st.offset.x,3)} mm · Y ${num(st.offset.y,3)} mm`],['堆疊總高',f(st.total)],['Z 向干涉',st.gap===null?'—':st.clashes.length?make('span',`${st.clashes.length} 處：${st.clashes.join('；')}`,'budget-invalid'):make('span','無','budget-valid')]]));}
+    body.append(sys);
 
     const cpu=section('prd-cpu','2','運算 · CPU / 處理器規格','CPU 核心數與時脈取自方塊的「CPU 規格」欄位；電壓取自 Voltage 欄位，功耗取自「功耗 / POWER」典型值。');
     cpu.append(table(['方塊','類型','Vendor','Part number','核心數','時脈','電壓','功耗','連接記憶體'],a.processors.map(p=>[p.c.name,p.c.type,p.c.vendor||'—',pending(p.c.partNumber),p.c.type==='CPU'?pending(p.cores):(p.cores??'—'),p.clockMHz?`${num(p.clockMHz)} MHz`:(p.c.type==='CPU'?pending(null):'—'),p.c.voltage||'—',Number.isFinite(p.c.powerW)?`${num(p.c.powerW)} W`:(p.c.power||'—'),p.memory.join('、')||'—']),'架構圖中沒有 Processor 類別方塊（CPU／SoC／MCU／FPGA）。'));body.append(cpu);
@@ -133,7 +140,7 @@
     const ps=make('div',undefined,'prd-power-summary');
     for(const [label,value,cls] of [['元件總功耗（電源端）',`典型 ${num(a.power.typTotal)} W · 峰值 ${num(a.power.peakTotal)} W`],['總廢熱（發熱評估使用）',`${num(a.power.heatTotal)} W`],['電源輸入功率（含轉換損耗）',`典型 ${num(a.power.inputTyp)} W · 峰值 ${num(a.power.inputPeak)} W`],['板面平均功率密度',`${num(a.power.densityWcm2,3)} W/cm²（${P.boardGeom.label(P.state.board)}，淨面積 ${num(P.boardGeom.netArea(),1)} mm²）`],['發熱評估（Placement 3D）',a.power.thermal?`最高板溫 ${num(a.power.thermal.peakC,1)} °C · 最易發熱：${a.power.thermal.hottest}`:'擺放元件並填入功耗後可估算'],['功耗資料完整度',`${a.power.filled} / ${a.power.rows.length} 顆已填（${a.power.required} 顆需填）`]]){const card=make('div');card.append(make('small',label),make('strong',value));ps.append(card);}
     pw.append(ps);
-    pw.append(table(['方塊','類別','擺放面','典型功耗 (W)','峰值功耗 (W)','廢熱 (W)','占比（典型）','廢熱密度 (W/cm²)'],a.power.rows.map(r=>[r.pa?`${r.c.name}（PA 模型）`:r.c.name,r.c.category,r.side?r.side.toUpperCase():'未擺放',r.typ===null?(r.optional?'—':pending(null)):num(r.typ,3),r.peak===null?'—':num(r.peak,3),r.heat===null?'—':num(r.heat,3),share(r.typ),r.density===null?'—':num(r.density,3)]),'第一頁尚無方塊。'));
+    pw.append(table(['方塊','類別','擺放面','典型功耗 (W)','峰值功耗 (W)','廢熱 (W)','占比（典型）','廢熱密度 (W/cm²)'],a.power.rows.map(r=>[r.pa?`${r.c.name}（PA 模型）`:r.c.name,r.c.category,r.side?`${P.state.subBoard?(r.board==='sub'?'副板 ':'主板 '):''}${r.side.toUpperCase()}`:'未擺放',r.typ===null?(r.optional?'—':pending(null)):num(r.typ,3),r.peak===null?'—':num(r.peak,3),r.heat===null?'—':num(r.heat,3),share(r.typ),r.density===null?'—':num(r.density,3)]),'第一頁尚無方塊。'));
     if(a.power.pas.length){const pct=v=>Number.isFinite(v)?`${num(v*100,1)} %`:'—';pw.append(make('h3','PA 效率與廢熱（由 Gain、Iq／Icc、Vcc 估算）','prd-subtitle'));
       pw.append(table(['PA','Vcc (V)','電流 (mA)','P_DC (W)','P_in (dBm)','P_out (dBm)','Gain (dB)','PAE','汲極效率 η','廢熱 (W)'],a.power.pas.map(r=>{const m=r.pa;return [r.c.name,num(m.vcc),`${num(m.currentmA,1)} ${m.usingIcc?'Icc':'Iq'}`,num(m.pdcW,3),m.pinDbm===null?'—':num(m.pinDbm),m.poutDbm===null?'—':num(m.poutDbm),num(m.gainDb,1),pct(m.pae),pct(m.drainEff),num(m.heatW,3)];}),''));
       pw.append(make('p','P_DC = Vcc × I（有填工作電流 Icc 時用 Icc，否則用靜態電流 Iq，相當於 Class-A 假設）；P_out 取 Link Budget 經過此 PA 的 Tx 路徑最大輸出；P_in = P_out − Gain；PAE = (P_out − P_in) ÷ P_DC；汲極效率 = P_out ÷ P_DC；廢熱 = P_DC + P_in − P_out。','prd-note'));}

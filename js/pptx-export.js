@@ -165,23 +165,23 @@
     const img=await svgToPng(svg,Math.round(box.width*scale),Math.round(box.height*scale),P.state.appearance?.theme==='light'?'#f4f7fa':'#111923');
     return {...img,alt:'System architecture block diagram'};
   }
-  async function capturePlacement(face){
-    const select=document.getElementById('placement-side'),source=document.getElementById('pcb-canvas'),b=P.state.board;
-    select.value=face;P.placement.render();
+  async function capturePlacement(face,board='main'){
+    const select=document.getElementById('placement-side'),source=document.getElementById('pcb-canvas'),b=P.boardOf(P.state,board)||P.state.board;
+    if(P.placement.board?.()!==board)P.placement.setBoard?.(board);select.value=face;P.placement.render();
     const copy=P.inlineSvgStyles(source,source.cloneNode(true));copy.removeAttribute('hidden');copy.style.display='inline';copy.removeAttribute('id');copy.setAttribute('xmlns','http://www.w3.org/2000/svg');
     copy.querySelectorAll('.selected').forEach(n=>n.classList.remove('selected'));
     const [vx,vy,vw,vh]=(source.getAttribute('viewBox')||`-5 -5 ${b.width+10} ${b.height+10}`).split(/\s+/).map(Number),scale=Math.min(14,3600/Math.max(vw,vh)),W=Math.round(vw*scale),H=Math.round(vh*scale);
     copy.setAttribute('width',W);copy.setAttribute('height',H);copy.setAttribute('viewBox',`${vx} ${vy} ${vw} ${vh}`);
     const style=document.createElementNS('http://www.w3.org/2000/svg','style');style.textContent=stylesheetText()+'#pcb-canvas,svg{width:auto;height:auto}';copy.querySelector('defs').append(style);
     const svg=new XMLSerializer().serializeToString(copy);
-    return {...await svgToPng(svg,W,H,'#101e22'),alt:`PCB placement ${face}`};
+    return {...await svgToPng(svg,W,H,'#101e22'),alt:`PCB placement ${board} ${face}`};
   }
 
   // ---------- Slides ----------
-  function placementRows(face){
+  function placementRows(face,board='main'){
     const rows=[['元件','封裝','X, Y (mm)','尺寸 (mm)','旋轉','高 (mm)']];
-    for(const p of P.state.placements.filter(p=>(p.side||'top')===face)){const c=P.component(p.componentId);if(!c)continue;
-      rows.push([c.name,P.isScrewHole(c)?P.packageLabel(c):c.icPackage==='Custom'?(c.packageSpec||'自訂'):c.icPackage+(['SOT','TQFP'].includes(c.icPackage)?' '+c.icPinCount+'P':''),`${p.x}, ${p.y}`,`${p.width} × ${p.height}`,p.rotation+'°',c.icThickness]);}
+    for(const p of P.boardPlacements(P.state,board).filter(p=>(p.side||'top')===face)){const c=P.component(p.componentId);if(!c)continue;
+      rows.push([c.name,P.isScrewHole(c)?P.packageLabel(c):c.icPackage==='Custom'?(c.packageSpec||'自訂'):c.icPackage+(['SOT','TQFP'].includes(c.icPackage)?' '+c.icPinCount+'P':''),`${Number(p.x.toFixed(3))}, ${Number(p.y.toFixed(3))}`,`${p.width} × ${p.height}`,p.rotation+'°',Number(P.partHeightOf(c,p).toFixed(3))]);}
     return rows;
   }
   // Flow several titled tables down slides, splitting long tables across pages.
@@ -252,7 +252,7 @@
     const s=P.state,name=s.project?.name||'STRATUM Project',slides=[],date=now.toLocaleString('zh-TW',{hour12:false});
     const add=(title,subtitle,elements)=>slides.push({elements:[...frame(title,subtitle,`${slides.length+1}`,name),...elements]});
     const side=p=>p.side||'top',rows=P.linkBudget.evaluate(),lb=s.linkBudget;
-    const highest=face=>Math.max(0,...s.placements.filter(p=>side(p)===face).map(p=>P.component(p.componentId)?.icThickness||0));
+    const highest=(face,board='main')=>Math.max(0,...P.boardPlacements(s,board).filter(p=>side(p)===face).map(p=>P.partHeightOf(P.component(p.componentId),p)));
 
     // Cover
     slides.push({background:'10161E',elements:[
@@ -279,9 +279,9 @@
 
     // Placement Top / Bottom
     mark('PCB 擺件','Top／Bottom 俯視擺放與 IC 清單');
-    for(const face of ['top','bottom']){
-      const img=images[face],list=placementRows(face),count=list.length-1,label=face==='top'?'Top 上表面':'Bottom 下表面';
-      const subtitle=`PCB ${P.boardGeom?P.boardGeom.label(s.board):s.board.width+' × '+s.board.height+' mm'} · 板厚 ${s.board.thickness} mm · ${label} ${count} 顆 · Top 最高 ${highest('top')} mm / Bottom 最高 ${highest('bottom')} mm · 整體高度 ${Number((s.board.thickness+highest('top')+highest('bottom')).toFixed(3))} mm`;
+    for(const board of s.subBoard?['main','sub']:['main'])for(const face of ['top','bottom']){
+      const B=P.boardOf(s,board),tag=s.subBoard?(board==='sub'?'副板 ':'主板 '):'',img=images[(board==='sub'?'sub-':'')+face],list=placementRows(face,board),count=list.length-1,label=tag+(face==='top'?'Top 上表面':'Bottom 下表面'),r3=n=>Number(n.toFixed(3));
+      const subtitle=`${tag}PCB ${P.boardGeom?P.boardGeom.label(B):B.width+' × '+B.height+' mm'} · 板厚 ${B.thickness} mm · ${label} ${count} 顆 · Top 最高 ${r3(highest('top',board))} mm / Bottom 最高 ${r3(highest('bottom',board))} mm · ${s.subBoard?'單板':'整體'}高度 ${r3(B.thickness+highest('top',board)+highest('bottom',board))} mm`;
       const cols=[1.4,.72,.8,.75,.45,.48],size=9,pages=paginate(list,cols,size,5.25);
       pages.forEach((page,i)=>{
         const els=[fitImage(img,.45,1.15,7.6,5.55),{type:'shape',x:.45,y:6.74,w:7.6,h:.32,text:face==='bottom'?'俯視座標同 Top（由上方透視，未鏡像）；原點為左上角。虛線為原設計連線。':'原點為左上角；虛線為原設計連線，橘色虛框為 Keep Out 範圍。',size:9,color:'6B7A8C',inset:0}];
@@ -290,6 +290,12 @@
         add(`PCB 擺件 · ${label}${pages.length>1?` (${i+1}/${pages.length})`:''}`,subtitle,els);
       });
     }
+
+    // Two-board stack summary
+    if(s.subBoard){const st=P.stackCheck(s),sb=s.subBoard,f=v=>v===null?'待補':`${Number(v.toFixed(3))} mm`
+      const rowsS=[['項目','內容'],['主板',`${P.boardGeom.label(s.board)} · 板厚 ${s.board.thickness} mm`],['副板',`${P.boardGeom.label(sb)} · 板厚 ${sb.thickness} mm · 疊在主板${sb.stackSide==='top'?'上方':'下方'}`],['B2B 母座 ⇄ 公座',st.pairs.length?st.pairs.map(x=>`${x.pair.rc?.name||'（缺母座）'} ⇄ ${x.pair.pc?.name||'（缺公座）'}${x.pair.rc?`（${x.pair.rc.b2bPins}P · 合高 ${x.pair.rc.b2bMatedHeight} mm）`:''}`).join('、'):'待補'],['對插檢查（位置／P1／Pin 數／合高）',st.pairs.length?(st.pairs.some(x=>!x.check.ok)?st.pairs.flatMap(x=>x.check.issues).join('；'):'✓ 全部對齊，P1 對上'):'待補'],
+        ['板距（B2B 合高）',f(st.gap)],['兩板間元件可用高度',st.allowance===null?'待補':`${Number(Math.max(0,st.allowance).toFixed(3))} mm（扣最小 Z 間隙 ${sb.minGapMm} mm）`],['副板偏移',`X ${Number(st.offset.x.toFixed(3))} / Y ${Number(st.offset.y.toFixed(3))} mm`],['堆疊總高',f(st.total)],['Z 向干涉',st.gap===null?'—':st.clashes.length?`${st.clashes.length} 處：${st.clashes.join('；')}`:'無'],...(st.issues.length?[['待確認',st.issues.join('；')]]:[])];
+      const cols=[2.6,9.8],pages=paginate(rowsS,cols,11,5.6);pages.forEach((page,i)=>add(`雙板堆疊 · B2B${pages.length>1?` (${i+1}/${pages.length})`:''}`,'主板與副板以 B2B 連接器對插；板距 = B2B 合高',[{type:'table',x:.45,y:1.15,cols,size:11,band:true,rows:page.rows,heights:page.heights}]));}
 
     // Link budget summary (Tx then Rx)
     mark('RF Link Budget','Tx 最大功率 · Rx 靈敏度 · 逐級明細');
@@ -336,8 +342,9 @@
     if(button){button.disabled=true;button.textContent='產生中…';}
     try{
       const images={architecture:await captureArchitecture()};
-      try{images.top=await capturePlacement('top');images.bottom=await capturePlacement('bottom');}
-      finally{const select=document.getElementById('placement-side');if(select&&previous){select.value=previous;P.placement.render();}}
+      const previousBoard=P.placement.board?.()||'main';
+      try{images.top=await capturePlacement('top');images.bottom=await capturePlacement('bottom');if(P.state.subBoard){images['sub-top']=await capturePlacement('top','sub');images['sub-bottom']=await capturePlacement('bottom','sub');}}
+      finally{P.placement.setBoard?.(previousBoard);const select=document.getElementById('placement-side');if(select&&previous){select.value=previous;P.placement.render();}}
       const bytes=build(reportSlides(images),{title:P.state.project?.name}),blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
       const safe=(P.state.project?.name||'stratum-project').replace(/[\\/:*?"<>|]+/g,'-').trim()||'stratum-project',url=URL.createObjectURL(blob),a=document.createElement('a');
       a.href=url;a.download=`${safe}-report.pptx`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),0);

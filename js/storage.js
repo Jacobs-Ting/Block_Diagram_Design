@@ -26,6 +26,9 @@
     raw.components.forEach(c=>{if(P.isShield?.(c)){c.shieldStyle=c.shieldStyle??'one';c.shieldSeeThrough=c.shieldSeeThrough??false;}});
     raw.components.forEach(c=>{if(P.ioVariants?.[c.type]&&c.connectorVariant===undefined)c.connectorVariant=P.ioVariants[c.type][0][0];});
     raw.components.forEach(c=>{if(P.isCutout?.(c)){c.cutoutShape=c.cutoutShape??'round';c.cutoutRadius=c.cutoutRadius??1;c.cutoutClearance=c.cutoutClearance??.5;}if(P.cableEntry?.(c))c.cableClearance=c.cableClearance??5;});
+    raw.components.forEach(c=>{if(!P.isB2B?.(c))return;const d=P.ioVariantDefaults(c.type,c.connectorVariant);c.b2bMatedHeight=c.b2bMatedHeight??d.b2bMatedHeight;c.b2bPins=c.b2bPins??d.b2bPins;c.b2bPin1=c.b2bPin1??'tl';if(P.isB2BPlug(c)){c.b2bMateId=c.b2bMateId??null;if(c.b2bMateId!==null&&!raw.components.some(r=>r.id===c.b2bMateId&&P.isB2BReceptacle(r)))c.b2bMateId=null;}});
+    // Earlier stack builds kept the sub-board half of a B2B as derived subX/subY; plugs are explicit parts now.
+    (raw.placements||[]).forEach(p=>{delete p.subX;delete p.subY;});
     raw.components.forEach(c=>{for(const [key,value] of Object.entries(P.componentExtraDefaults))if(c[key]===undefined)c[key]=value;if(!P.validComponentExtras(c))throw new Error('Keep Out、CPU 或記憶體規格無效。');});
     const componentIds=new Set(raw.components.map(c=>c.id));
     raw.ports.forEach(port=>{claim(port);if(!P.validRfPort(port))throw new Error('RF Port Loss／Max Level 無效。');if(!componentIds.has(port.componentId)||!P.sides.includes(port.side)||!P.interfaces.includes(port.type))throw new Error('Port 參照或類型無效。');});
@@ -36,18 +39,21 @@
     if(!raw.board||!['width','height'].every(k=>Number.isFinite(raw.board[k])&&raw.board[k]>=10&&raw.board[k]<=1000))throw new Error('PCB 尺寸無效。');
     raw.board.shape=raw.board.shape??'rect';raw.board.cornerRadius=raw.board.cornerRadius??0;if(P.boardGeom&&!P.boardGeom.validBoard(raw.board))throw new Error('PCB 外型無效：外型須為矩形／圓角矩形／圓形，圓角 R 不可超過短邊一半，圓形板寬高須相同。');
     raw.board.thickness=raw.board.thickness??1.6;
+    // Optional sub board (two-board stack through B2B connectors).
+    if(raw.subBoard===undefined)raw.subBoard=null;if(raw.subBoard!==null){if(typeof raw.subBoard!=='object'||!P.subBoardDefaults)throw new Error('副板資料無效。');raw.subBoard={...P.subBoardDefaults,...raw.subBoard};if(!P.validSubBoard(raw.subBoard))throw new Error('副板尺寸或堆疊設定無效。');}
     if(!Number.isFinite(raw.board.thickness)||raw.board.thickness<0.1||raw.board.thickness>100)throw new Error('PCB 板厚須為 0.1–100 mm。');
     // Migrate existing projects: use the old placement dimensions when no IC dimensions were stored.
     raw.components.forEach(c=>{c.icPackage=c.icPackage??'QFN';c.icPinCount=c.icPinCount??6;if(!P.validPackage(c)||!Number.isInteger(c.icPinCount)||(c.icPackage==='TQFP'?(c.icPinCount<4||c.icPinCount>256||c.icPinCount%4!==0):(c.icPinCount<2||c.icPinCount>64||c.icPinCount%2!==0)))throw new Error('封裝規格無效；SOT 腳數須為 2–64 的偶數，TQFP 腳數須為 4–256 的四倍數。');const p=raw.placements.find(p=>p.componentId===c.id);c.icThickness=c.icThickness??1.5;if(!Number.isFinite(c.icThickness)||c.icThickness<0.1||c.icThickness>1000)throw new Error('IC 高度須為 0.1–1000 mm。');c.icWidth=c.icWidth??p?.width??12;c.icHeight=c.icHeight??p?.height??12;if(!['icWidth','icHeight'].every(k=>Number.isFinite(c[k])&&c[k]>=0.01&&c[k]<=1000))throw new Error('IC 尺寸須為 0.01–1000 mm。');});
     const placed=new Set();
-    raw.placements.forEach(p=>{p.side=p.side??'top';if(!['top','bottom'].includes(p.side))throw new Error('擺放面須為 Top 或 Bottom。');claim(p);if(!componentIds.has(p.componentId)||placed.has(p.componentId)||!['x','y','width','height','rotation'].every(k=>Number.isFinite(p[k]))||p.width<0.01||p.height<0.01||![0,90,180,270].includes(p.rotation))throw new Error('虛擬 IC 擺件資料無效。');const w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;if(p.x<0||p.y<0||p.x+w>raw.board.width||p.y+h>raw.board.height)throw new Error('虛擬 IC 超出電路板範圍。');placed.add(p.componentId);});
-    raw.placements.forEach(p=>{const c=raw.components.find(c=>c.id===p.componentId);p.width=c.icWidth;p.height=c.icHeight;const w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;if(w>raw.board.width||h>raw.board.height)throw new Error('IC 尺寸超出電路板範圍。');p.x=Math.max(0,Math.min(p.x,raw.board.width-w));p.y=Math.max(0,Math.min(p.y,raw.board.height-h));});
+    raw.placements.forEach(p=>{p.side=p.side??'top';if(!['top','bottom'].includes(p.side))throw new Error('擺放面須為 Top 或 Bottom。');claim(p);if(!componentIds.has(p.componentId)||placed.has(p.componentId)||!['x','y','width','height','rotation'].every(k=>Number.isFinite(p[k]))||p.width<0.01||p.height<0.01||![0,90,180,270].includes(p.rotation))throw new Error('虛擬 IC 擺件資料無效。');if(p.board!==undefined&&!(p.board==='sub'&&raw.subBoard))throw new Error('副板擺件資料無效（找不到副板）。');if(['subX','subY'].some(k=>p[k]!==undefined&&!Number.isFinite(p[k])))throw new Error('B2B 副板端座標無效。');const B=p.board==='sub'?raw.subBoard:raw.board,w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;if(p.x<0||p.y<0||p.x+w>B.width||p.y+h>B.height)throw new Error('虛擬 IC 超出電路板範圍。');placed.add(p.componentId);});
+    raw.placements.forEach(p=>{const c=raw.components.find(c=>c.id===p.componentId),B=p.board==='sub'?raw.subBoard:raw.board;p.width=c.icWidth;p.height=c.icHeight;const w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;if(w>B.width||h>B.height)throw new Error('IC 尺寸超出電路板範圍。');p.x=Math.max(0,Math.min(p.x,B.width-w));p.y=Math.max(0,Math.min(p.y,B.height-h));});
     raw.components.forEach(c=>P.syncRfPorts(c,raw));
     const clearanceError=P.boardRules.all(raw);if(clearanceError)throw new Error(clearanceError);
     return clone(raw);
   }
   function load(raw){
     const data=validate(clone(raw));P.setMode('select');P.select(null);
+    P.state.subBoard=data.subBoard||null;
     for(const key of ['project','workspace','appearance','board','linkBudget','prd','thermal','components','ports','connections','lines','textBoxes','placements','zones','rules'])P.state[key]=data[key]??P.state[key];
     P.ui.warning='';P.notify('project-load');return true;
   }

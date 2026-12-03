@@ -27,7 +27,7 @@ function editor(){
 test('Page loads with demo, selection/property editing and tabs preserve the graph without console errors',()=>{
   const E=editor(),{P,d,svg,pointer,input,field,key}=E;
   assert.equal(d.querySelectorAll('.block').length,15);assert.equal(d.querySelectorAll('.connection').length,20);
-  assert.equal(d.querySelectorAll('.component-item').length,61);
+  assert.equal(d.querySelectorAll('.component-item').length,68);
   const sdr=P.state.components.find(c=>c.type==='SDR'),trx=P.state.components.find(c=>c.type==='RF Transceiver');
   assert.equal(d.querySelectorAll(`[data-id="${sdr.id}"] .connected[data-side="right"]`).length,4);
   assert.equal(d.querySelectorAll(`[data-id="${trx.id}"] .connected[data-side="left"]`).length,4);
@@ -783,7 +783,7 @@ test('Power fields, legacy text migration, PRD power section and 3D heat-up asse
   input(field('峰值功耗 (W)'),'1','change');assert.equal(cpu.powerMaxW,5);
   // Legacy projects stored power as free text: migrated to watts on load.
   const legacy=JSON.parse(JSON.stringify(P.state));const l=legacy.components.find(c=>c.type==='DDR');delete l.powerW;delete l.powerMaxW;l.power='750 mW';delete legacy.thermal;
-  assert.equal(P.importProjectText(JSON.stringify(legacy)),true);assert.equal(P.state.components.find(c=>c.type==='DDR').powerW,.75);assert.deepEqual({...P.state.thermal},{ambientC:25,hConvWm2K:10,kInplaneWmK:30,emissivity:.9,usePeak:false});
+  assert.equal(P.importProjectText(JSON.stringify(legacy)),true);assert.equal(P.state.components.find(c=>c.type==='DDR').powerW,.75);assert.deepEqual({...P.state.thermal},{ambientC:25,hConvWm2K:10,kInplaneWmK:30,emissivity:.9,usePeak:false,b2bWPerKPerPin:.002});
   d.querySelector('[data-tab="checks"]').click();assert.ok(d.querySelector('#prd-power'));assert.match(d.querySelector('#prd-power').textContent,/電源輸入功率/);assert.match(d.querySelector('#prd-summary').textContent,/總功耗/);
   input(d.querySelector('#prd-powerEfficiencyPct'),'80','change');assert.equal(P.state.prd.powerEfficiencyPct,80);
   // 3D heat-up assessment
@@ -972,5 +972,144 @@ test('Side-entry buttons: phone side key and right-angle DIP tact switches snap 
   d.querySelector('[data-tab="placement"]').click();for(const c of keys)P.placement.place(c.id);assert.equal(P.state.placements.length,3);assert.equal(P.edgeMountIssues().length,0);
   P.pcb3d.render();for(const c of keys)assert.ok(d.querySelector(`#pcb-3d [data-component="${c.id}"]`));
   const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('Acoustic parts: microphone, receiver and speaker in the Audio group',()=>{
+  const E=editor(),{P,d,input}=E;P.state.placements=[];
+  for(const [q,label] of [['mic','麥克風'],['receiver','聽筒'],['喇叭','喇叭']]){input(d.querySelector('#search'),q);assert.ok([...d.querySelectorAll('.component-item')].some(x=>x.textContent.includes(label)),q);}
+  const mic=P.addComponent('Microphone'),rcv=P.addComponent('Receiver'),spk=P.addComponent('Speaker');
+  for(const c of [mic,rcv,spk]){assert.equal(c.category,'Audio');assert.equal(P.powerOptional(c),true);assert.equal(P.hasHeatsink(c),false);}
+  assert.equal(mic.keepOutOpposite,true);assert.ok(P.connectorModel(mic,1.6).parts.some(x=>/Bottom-port/.test(x.name||'')));
+  P.update(mic.id,P.ioVariantDefaults('Microphone','mems-t'));assert.equal(mic.keepOutOpposite,false);assert.ok(P.connectorModel(mic,1.6).parts.some(x=>x.name==='Sound port'));
+  P.update(mic.id,P.ioVariantDefaults('Microphone','ecm6'));assert.ok(P.connectorModel(mic,1.6).parts.some(x=>x.name==='ECM capsule'));
+  assert.equal(P.connectorModel(rcv,1.6).parts.filter(x=>x.name==='Spring contact').length,2);
+  P.update(spk.id,P.ioVariantDefaults('Speaker','r28'));assert.ok(P.connectorModel(spk,1.6).parts.some(x=>x.name==='Dust cap'));
+  P.select(rcv.id);assert.match(d.querySelector('#properties-content').textContent,/聲學元件規格/);
+  d.querySelector('[data-tab="placement"]').click();for(const c of [mic,rcv,spk])P.placement.place(c.id);assert.equal(P.state.placements.length,3);
+  P.pcb3d.render();for(const c of [mic,rcv,spk])assert.ok(d.querySelector(`#pcb-3d [data-component="${c.id}"]`));
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('IPEX cable: length and dB/m loss feed the RF link budget; never placed on the PCB',()=>{
+  const E=editor(),{P,d,input,field}=E;
+  input(d.querySelector('#search'),'ipex cable');const item=[...d.querySelectorAll('.component-item')].find(x=>x.textContent.includes('IPEX Cable'));assert.ok(item);item.click();
+  const cab=P.component(P.ui.selected);assert.equal(cab.category,'RF');assert.equal(cab.cableLengthMm,100);assert.equal(cab.cableLossDbPerM,null);assert.equal(P.cableLoss(cab),null);
+  input(field('線長 (mm)'),'150','change');input(field('線材 Loss (dB/m，工作頻率)'),'4','change');assert.ok(Math.abs(P.cableLoss(cab)-.6)<1e-9);
+  input(field('兩端接頭 Loss (dB／端，選填)'),'0.1','change');assert.ok(Math.abs(P.cableLoss(cab)-.8)<1e-9);assert.match(d.querySelector('#cable-readout').textContent,/0\.80 dB/);
+  P.state.connections=[];
+  const end=c=>({componentId:c.id,portId:null,anchor:'right'}),rf=(a,b)=>P.addConnection(end(a),end(b),{interfaceType:'RF',rfMode:'tx'});
+  const trx=P.addComponent('RF Transceiver',0,0,{txPower:0}),pa=P.addComponent('PA',0,0,{rfGain:20,p1db:30}),ant=P.addComponent('Antenna');
+  rf(trx,pa);rf(pa,cab);rf(cab,ant);
+  const tx=P.linkBudget.evaluate().find(r=>r.trxId===trx.id&&r.kind==='tx');assert.equal(tx.valid,true,tx.warnings.join());assert.ok(tx.stages.some(s=>/IPEX Cable（150 mm）/.test(s.name)&&Math.abs(s.gain+.8)<1e-9));
+  P.update(cab.id,{cableLossDbPerM:null});assert.equal(P.linkBudget.evaluate().find(r=>r.trxId===trx.id&&r.kind==='tx').valid,false);
+  d.querySelector('[data-tab="placement"]').click();d.querySelector('#place-all').click();assert.equal(P.state.placements.some(p=>p.componentId===cab.id),false);
+  assert.equal(d.querySelector(`#inventory [data-component-id="${cab.id}"]`),null);
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('Camera module: rear modules auto-generate a board cutout that follows the module',()=>{
+  const E=editor(),{P,d,input}=E;P.state.placements=[];const G=P.boardGeom;
+  input(d.querySelector('#search'),'相機');assert.ok([...d.querySelectorAll('.component-item')].some(x=>x.textContent.includes('相機鏡頭模組')));
+  const cam=P.addComponent('Camera Module');assert.equal(cam.connectorVariant,'rear-8');assert.equal(P.cameraThrough(cam),true);assert.equal(cam.cameraCutoutGap,.3);
+  d.querySelector('[data-tab="placement"]').click();P.placement.place(cam.id);const cp=P.state.placements.find(p=>p.componentId===cam.id);P.placement.commit(cp,{x:50,y:40});
+  assert.equal(G.cutouts().length,1);const z=G.cutouts()[0];assert.ok(z.camera);assert.ok(Math.abs(z.x-49.7)<1e-9&&Math.abs(z.w-9.1)<1e-9);
+  const cpu=P.state.components.find(c=>c.type==='CPU');P.update(cpu.id,{icWidth:4,icHeight:4});
+  assert.match(P.boardRules.valid({id:'x',componentId:cpu.id,x:59,y:42,width:4,height:4,rotation:0,side:'bottom'}),/撈空區/);
+  assert.equal(P.boardRules.valid({id:'x',componentId:cpu.id,x:60,y:42,width:4,height:4,rotation:0,side:'bottom'}),'');
+  P.placement.render();assert.equal((d.querySelector('#pcb-board').getAttribute('d').match(/M/g)||[]).length,2);
+  // The hole moves with the module.
+  P.placement.commit(cp,{x:20,y:20});assert.ok(Math.abs(G.cutouts()[0].x-19.7)<1e-9);
+  assert.ok(P.connectorModel(cam,1.6).parts.some(x=>x.name==='Lens glass'));assert.equal(Math.min(...P.connectorModel(cam,1.6).parts.filter(x=>x.type==='box').map(x=>x.z0)),0);
+  P.update(cam.id,{powerW:.4});const t=P.thermal.solve();assert.ok(t.peakC>25);
+  P.select(cam.id);const cb=d.querySelector('#properties-content [name="cameraCutout"]');assert.equal(cb.checked,true);cb.click();assert.equal(G.cutouts().length,0);
+  input(d.querySelector('#properties-content [name="cameraCutout"]')&&d.querySelector('#properties-content [name="connectorVariant"]'),'front-8','change');assert.equal(cam.cameraCutout,false);P.update(cam.id,P.ioVariantDefaults('Camera Module','rear-11'));assert.equal(cam.cameraCutout,true);assert.equal(G.cutouts().length,1);
+  P.pcb3d.render();assert.ok(d.querySelector(`#pcb-3d [data-component="${cam.id}"]`));
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  E.clean();
+});
+test('Two-board stack: receptacle on the main board, plug on the sub board, P1 check, Z interference and persistence',()=>{
+  const E=editor(),{P,d,input,field}=E;P.state.placements=[];P.state.subBoard=null;
+  d.querySelector('[data-tab="placement"]').click();assert.equal(d.querySelector('#board-target-field').hidden,true);
+  d.querySelector('#sub-board-toggle').click();assert.ok(P.state.subBoard);assert.equal(P.placement.board(),'sub');
+  input(d.querySelector('#board-width'),'50');input(d.querySelector('#board-height'),'40');input(d.querySelector('#board-thickness'),'1');d.querySelector('#apply-board').click();
+  assert.equal(P.state.subBoard.width,50);assert.equal(P.state.board.width,160);
+  const rec=P.addComponent('B2B Connector'),plug=P.addComponent('B2B Plug');for(const c of [rec,plug])P.update(c.id,P.ioVariantDefaults(c.type,'05-40-15'));
+  assert.equal(rec.name,'B2B 母座');assert.equal(plug.name,'B2B 公座');assert.ok(Math.abs(plug.icThickness-.6)<1e-9);assert.ok(plug.icWidth<rec.icWidth);
+  // Receptacle → main board face toward the sub board; plug → sub board face toward the main board, under its receptacle.
+  P.placement.place(rec.id);const rp=P.state.placements.find(p=>p.componentId===rec.id);assert.equal(rp.board,undefined);assert.equal(rp.side,'top');
+  const off0={x:P.state.subBoard.offsetX,y:P.state.subBoard.offsetY};
+  P.placement.place(plug.id);const pp=P.state.placements.find(p=>p.componentId===plug.id);assert.equal(pp.board,'sub');assert.equal(pp.side,'bottom');
+  assert.match(P.boardRules.valid({...rp,side:'bottom'}),/母座/);assert.match(P.boardRules.valid({...pp,side:'top'}),/公座/);assert.match(P.boardRules.valid({...pp,board:undefined,side:'top'}),/公座須放在副板/);
+  const off1=P.stackOffset();assert.ok(off1.pair);assert.ok(Math.abs(off1.x-off0.x)<1e-6&&Math.abs(off1.y-off0.y)<1e-6,'sub board keeps its place');
+  let st=P.stackCheck();assert.equal(st.gap,1.5);assert.equal(st.pairs[0].check.ok,true,st.issues.join());
+  // Moving the receptacle moves the sub board; moving the plug on the sub board moves the sub board the other way.
+  P.placement.setBoard('main');P.placement.commit(rp,{x:rp.x+5});assert.ok(Math.abs(P.stackOffset().x-off1.x-5)<1e-9);
+  P.placement.setBoard('sub');P.placement.commit(pp,{x:pp.x+2});assert.ok(Math.abs(P.stackOffset().x-(off1.x+3))<1e-9);
+  // P1 must coincide: change the plug's P1 corner → mismatch; turn the plug 180° with the opposite corner → matches again.
+  P.select(plug.id);input(field('P1 位置（俯視 0° 時）'),'br','change');st=P.stackCheck();assert.equal(st.pairs[0].check.p1,false);assert.ok(st.issues.some(x=>/P1 沒有對上/.test(x)));assert.ok(st.mismatchIds.includes(plug.id));
+  assert.match(d.querySelector('#b2b-check').textContent,/P1 沒有對上/);
+  P.placement.select(plug.id);P.placement.commit(pp,{rotation:180});st=P.stackCheck();assert.equal(st.pairs[0].check.p1,true,st.issues.join());
+  // Pin count mismatch is reported.
+  P.update(plug.id,P.b2bChanges(plug,{pins:30}));assert.ok(P.stackCheck().issues.some(x=>/Pin 數不同/.test(x)));P.update(plug.id,P.b2bChanges(plug,{pins:40}));
+  // The other board's B2B half (with its P1) shows as a ghost.
+  P.placement.render();assert.ok([...d.querySelectorAll('.pcb-ghost-p1 text')].some(t=>/B2B 母座 P1/.test(t.textContent)));
+  // Sub-board parts and Z interference.
+  const la=P.addComponent('SoC',0,0,{name:'LA1234'});P.update(la.id,{icWidth:8,icHeight:8,icThickness:1.0,powerW:3});
+  d.querySelector('#placement-side').value='top';P.placement.place(la.id);const lp=P.state.placements.find(p=>p.componentId===la.id);assert.equal(lp.board,'sub');assert.equal(d.querySelector('#inventory [data-component-id="'+la.id+'"] .placement-side-status').textContent,'副板 TOP');
+  const cpu=P.state.components.find(c=>c.type==='CPU');P.update(cpu.id,{icWidth:6,icHeight:6,icThickness:2});
+  const off=P.stackOffset(),cp={id:P.uuid(),componentId:cpu.id,x:off.x+2,y:off.y+2,width:6,height:6,rotation:0,side:'top'};P.state.placements.push(cp);
+  st=P.stackCheck();assert.ok(Math.abs(st.allowance-1.3)<1e-9);assert.equal(st.clashes.length,1);assert.match(st.clashes[0],/頂到副板/);
+  P.update(cpu.id,{icThickness:1});P.update(la.id,{icThickness:.5});P.placement.commit(lp,{side:'bottom',x:cp.x-off.x,y:cp.y-off.y});st=P.stackCheck();assert.ok(st.clashes.some(c=>/上下重疊/.test(c)),st.clashes.join());
+  assert.ok(Math.abs(st.total-(1.6+1.5+1))<1e-9,String(st.total));
+  P.placement.render();assert.match(d.querySelector('#stack-summary').textContent,/板距（B2B 合高）1\.5 mm/);
+  P.pcb3d.render();assert.equal(d.querySelectorAll('#pcb-3d [data-layer="board"]').length,2);
+  // Switching the stack side flips both halves.
+  P.state.placements=P.state.placements.filter(p=>p!==cp&&p.componentId!==la.id);input(d.querySelector('#sub-stack-side'),'bottom','change');assert.equal(P.state.subBoard.stackSide,'bottom');assert.equal(rp.side,'bottom');assert.equal(pp.side,'top');
+  d.querySelector('[data-tab="checks"]').click();assert.match(d.querySelector('#prd-system').textContent,/雙板堆疊/);assert.match(d.querySelector('#prd-system').textContent,/P1/);
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  const bad=JSON.parse(json);bad.subBoard=null;assert.equal(P.importProjectText(JSON.stringify(bad)),false);
+  d.querySelector('[data-tab="placement"]').click();d.querySelector('#sub-board-toggle').click();assert.equal(P.state.subBoard,null);assert.equal(P.state.placements.some(p=>p.componentId===plug.id),false);
+  E.clean();
+});
+test('B2B parameters: pin count drives the length, pin-1 corner marking, mated height field and persistence',()=>{
+  const E=editor(),{P,d,input,field}=E;P.state.placements=[];
+  const b=P.addComponent('B2B Connector');assert.equal(b.b2bPins,40);assert.equal(b.b2bPin1,'tl');assert.equal(b.icWidth,9.8);
+  P.select(b.id);assert.match(d.querySelector('#properties-content').textContent,/B2B 母座 \/ RECEPTACLE/);
+  input(field('Pin 數（雙排，偶數）'),'60','change');assert.equal(b.b2bPins,60);assert.equal(b.icWidth,13.8);assert.match(b.packageSpec,/60P/);
+  input(field('Pin 數（雙排，偶數）'),'61','change');assert.equal(b.b2bPins,60);
+  let m=P.connectorModel(b,1.6);assert.equal(m.parts.filter(x=>x.name==='Contact').length,60);
+  const red=()=>P.connectorModel(b,1.6).parts.find(x=>x.type==='pad'&&x.color==='#e5484d'),mark=()=>P.connectorModel(b,1.6).parts.find(x=>x.name==='Pin-1 mark');
+  assert.ok(mark().cu<0&&mark().cv<0);assert.ok(red().u0<0&&red().v0<0);
+  input(field('P1 位置（俯視 0° 時）'),'br','change');assert.equal(b.b2bPin1,'br');assert.ok(mark().cu>0&&mark().cv>0);assert.ok(red().u1>0&&red().v1>0);
+  input(field('合高 (mm)'),'1.2','change');assert.equal(b.b2bMatedHeight,1.2);input(field('合高 (mm)'),'0.2','change');assert.equal(b.b2bMatedHeight,1.2);
+  assert.equal(P.update(b.id,{b2bPin1:'xx'}),false);
+  // Changing the series keeps the user's P1 corner and takes the series' pins and mated height.
+  input(field('B2B 系列'),'05-40-15','change');assert.equal(b.b2bPins,40);assert.equal(b.b2bMatedHeight,1.5);assert.equal(b.b2bPin1,'br');
+  const sub=P.connectorModel(b,1,{half:'sub'}).parts.find(x=>x.name==='Pin-1 mark');assert.ok(sub.cu>0&&sub.cv>0);
+  const json=JSON.stringify(P.state);assert.equal(P.importProjectText(json),true);assert.equal(JSON.stringify(P.state),json);
+  const legacy=JSON.parse(json),lb=legacy.components.find(c=>c.type==='B2B Connector');delete lb.b2bPins;delete lb.b2bPin1;assert.equal(P.importProjectText(JSON.stringify(legacy)),true);
+  const nb=P.state.components.find(c=>c.type==='B2B Connector');assert.equal(nb.b2bPins,40);assert.equal(nb.b2bPin1,'tl');
+  E.clean();
+});
+test('Receptacle Properties button adds the matching plug and places it under the receptacle on the sub board',()=>{
+  const E=editor(),{P,d,input}=E;P.state.placements=[];P.state.subBoard=null;
+  d.querySelector('[data-tab="placement"]').click();d.querySelector('#sub-board-toggle').click();
+  const rec=P.addComponent('B2B Connector',0,0,{name:'WJ13 母座'});P.update(rec.id,{...P.ioVariantDefaults('B2B Connector','08-40-60'),b2bPin1:'br'});P.update(rec.id,P.b2bChanges(rec,{pins:60}));
+  P.placement.place(rec.id);P.select(rec.id);assert.match(d.querySelector('#b2b-check').textContent,/沒有對插的 B2B 公座/);
+  d.querySelector('#add-b2b-plug').click();const plug=P.state.components.find(c=>c.type==='B2B Plug');assert.ok(plug);
+  assert.equal(plug.name,'WJ13 公座');assert.equal(plug.b2bMateId,rec.id);assert.equal(plug.b2bPins,60);assert.equal(plug.b2bMatedHeight,6);assert.equal(plug.b2bPin1,'br');
+  const pp=P.state.placements.find(p=>p.componentId===plug.id);assert.equal(pp.board,'sub');const st=P.stackCheck();assert.equal(st.gap,6);assert.equal(st.pairs[0].check.ok,true,st.issues.join());
+  assert.match(d.querySelector('#b2b-check').textContent,/✓/);
+  E.clean();
+});
+test('B2B pins in 3D: contact tails on both side walls, red pin-1 tail, P1 tags and sub-board X-ray',()=>{
+  const E=editor(),{P,d}=E;P.state.placements=[];P.state.subBoard=null;
+  const rec=P.addComponent('B2B Connector');P.update(rec.id,{...P.ioVariantDefaults('B2B Connector','05-40-15'),b2bPin1:'br'});
+  const parts=P.connectorModel(rec,1.6).parts,tails=parts.filter(x=>/tail/.test(x.name||''));assert.equal(tails.length,40);
+  const red=tails.filter(x=>x.name==='Pin 1 tail');assert.equal(red.length,1);assert.equal(red[0].plane,'back');assert.ok(red[0].u0>0);
+  d.querySelector('[data-tab="placement"]').click();d.querySelector('#sub-board-toggle').click();assert.equal(d.querySelector('#sub-xray-field').hidden,false);
+  P.placement.place(rec.id);P.addB2BPlugFor(rec);P.pcb3d.render();
+  const tags=[...d.querySelectorAll('#pcb-3d [data-layer="b2b-p1"] text')].map(t=>t.textContent);assert.ok(tags.includes('B2B 母座 P1')&&tags.includes('B2B 公座 P1'),tags.join());
+  d.querySelector('#sub-xray').click();assert.ok(d.querySelector('#pcb-3d [data-xray="1"]'));
   E.clean();
 });

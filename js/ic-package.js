@@ -30,11 +30,11 @@
   // a bottom-mounted part mirrors z about the board centre (z' = t - z).
   const GOLD='#d9b45a',GOLD_DARK='#b8923c',COPPER='#c98a4b',STEEL='#c9cfd6',PTFE='#f2f0ea',LCP='#e6dcc2';
   P.rfConnectorKind=c=>c?.type==='SMA Edge Mount'?'sma':c?.type==='IPEX'?'ipex':null;
-  P.ioKind=c=>({'Shield Can':'shield','Power Jack':'power','RJ45 Jack':'rj45','USB Receptacle':'usb','HDMI Receptacle':'hdmi','SIM Card Slot':'sim','SD Card Slot':'sd','Spring Contact':'spring','Pogo Pin':'pogo','FPC Connector':'fpc','Tact Switch':'switch','Battery Connector':'battery'})[c?.type]||null;
+  P.ioKind=c=>({'Shield Can':'shield','Power Jack':'power','RJ45 Jack':'rj45','USB Receptacle':'usb','HDMI Receptacle':'hdmi','SIM Card Slot':'sim','SD Card Slot':'sd','Spring Contact':'spring','Pogo Pin':'pogo','FPC Connector':'fpc','Tact Switch':'switch','Battery Connector':'battery',Microphone:'mic',Receiver:'receiver',Speaker:'speaker','Camera Module':'camera','B2B Connector':'b2b','B2B Plug':'b2b'})[c?.type]||null;
   const STEEL2='#c3c9d0',DARK='#121417',GOLD2='#e0bd55';
   // I/O connector / card-slot models. Edge parts (RJ45, USB, HDMI): v=0 is the board edge, the mating face
   // sits slightly beyond it (v<0). Card slots: origin at the centre, card opening on the −v side.
-  function ioModel(c,t){
+  function ioModel(c,t,opts={}){
     const kind=P.ioKind(c),variant=P.ioVariant(c)||[null,'',c.icWidth,c.icHeight,c.icThickness],key=variant?.[0],W=c.icWidth,L=c.icHeight,H=Math.max(.3,c.icThickness),parts=[];
     const su=W/variant[2],sz=H/variant[4],box=(name,u0,u1,v0,v1,z0,z1,color)=>parts.push({type:'box',name,u0,u1,v0,v1,z0:t+z0,z1:t+z1,color});
     const pad=(u0,u1,v0,v1,both=false,color=COPPER)=>{parts.push({type:'pad',u0,u1,v0,v1,z:t,color});if(both)parts.push({type:'pad',u0,u1,v0,v1,z:0,color});};
@@ -56,6 +56,81 @@
       for(let i=0;i<steps;i++){const b1=v1-baseL-i*armL/steps,b0=b1-armL/steps,z1=th+(h-th)*(i+1)/steps;box('Spring arm',u0+.2,u1-.2,b0,b1,z1-th,z1,color);}
       const tipV=v1-baseL-armL;box('Spring tip',u0+.2,u1-.2,v0,tipV,h*.45,h*.45+th,color);
       const cv=v1-baseL-armL+armL/steps/2;flat('Contact dome',-Math.min(.35,(u1-u0)*.18)+(u0+u1)/2,Math.min(.35,(u1-u0)*.18)+(u0+u1)/2,cv-.3,cv+.3,h,dark);};
+    // Two gold spring contacts on the +u end, left exposed beside a shortened body (receivers, micro speakers).
+    const springEnd=()=>{for(const sgn of [-1,1]){const vc=sgn*Math.min(L*.2,1.6);pad(W/2-1.7,W/2-.2,vc-.55,vc+.55);box('Spring contact',W/2-1.6,W/2-.3,vc-.45,vc+.45,0,Math.min(.6,H*.3),GOLD2);flat('Contact dome',W/2-1.15,W/2-.75,vc-.2,vc+.2,Math.min(.6,H*.3),'#9c7a2c');}};
+    if(kind==='b2b'){
+      // Main board: receptacle (frame with cavity + centre island). Sub board: plug (low body, contact rows).
+      const pin1Key=c.b2bPin1||'tl',pin1U=pin1Key.endsWith('l')?-1:1,pin1Row=side=>(pin1Key.startsWith('t')?-1:1)===side;
+      const n=c.b2bPins||variant[6]||40,pitch=variant[7]||.4,per=Math.ceil(n/2),sub=opts.half==='sub'||c.type==='B2B Plug',span=Math.min((per-1)*pitch,W-2*Math.min(1.1,W*.12)-pitch),h=c.type==='B2B Plug'?H:sub?Math.max(.1,(c.b2bMatedHeight||H*2)-H):H,end=Math.min(1.1,W*.12);
+      for(let i=0;i<per;i++){const u=-span/2+i*span/Math.max(1,per-1);pad(u-pitch*.18,u+pitch*.18,-L/2-.25,-L/2+.3);pad(u-pitch*.18,u+pitch*.18,L/2-.3,L/2+.25);}
+      for(const sgn of [-1,1])pad(sgn>0?W/2-end*.8:-W/2-.1,sgn>0?W/2+.1:-W/2+end*.8,-L/2+.3,L/2-.3);
+      const flatAt=(name,u0,u1,v0,v1,color)=>parts.push({type:'decal',plane:'top',name,u0,u1,v0,v1,z:t+h,color});
+      if(!sub){box('Receptacle housing',-W/2,W/2,-L/2,L/2,0,h,'#e4dcc5');flatAt('Mating cavity',-W/2+end,W/2-end,-L/2+.35,L/2-.35,'#3a352c');flatAt('Centre island',-span/2-.1,span/2+.1,-.25,.25,'#d6cdb4');
+        for(let i=0;i<per;i++){const u=-span/2+i*span/Math.max(1,per-1);flatAt('Contact',u-pitch*.14,u+pitch*.14,-L/2+.4,-.3,GOLD2);flatAt('Contact',u-pitch*.14,u+pitch*.14,.3,L/2-.4,GOLD2);}
+        for(const sgn of [-1,1])flatAt('Hold-down',sgn>0?W/2-end*.9:-W/2+end*.1,sgn>0?W/2-end*.1:-W/2+end*.9,-L/2+.2,L/2-.2,'#c9cfd6');}
+      else{const pl=c.type==='B2B Plug';box('Plug housing',pl?-W/2:-W/2+end*.35,pl?W/2:W/2-end*.35,pl?-L/2:-L/2+.15,pl?L/2:L/2-.15,0,h,'#d8cfb5');flatAt('Plug slot',-span/2-.05,span/2+.05,-.35,.35,'#3a352c');
+        for(let i=0;i<per;i++){const u=-span/2+i*span/Math.max(1,per-1);flatAt('Contact',u-pitch*.14,u+pitch*.14,-L/2+.25,-.4,GOLD2);flatAt('Contact',u-pitch*.14,u+pitch*.14,.4,L/2-.25,GOLD2);}}
+      // Contact tails on both long side walls (visible in 3D even when the other board covers the top), pin 1 in red.
+      {const tz=Math.min(.55,h*.35);for(let i=0;i<per;i++){const u=-span/2+i*span/Math.max(1,per-1),w=Math.max(.06,pitch*.16);
+        for(const [plane,v,first] of [['front',-L/2,pin1Row(-1)],['back',L/2,pin1Row(1)]]){const red=first&&i===(pin1U<0?0:per-1);parts.push({type:'decal',plane,name:red?'Pin 1 tail':'Contact tail',u0:u-w,u1:u+w,v,z0:t,z1:t+tz,color:red?'#e5484d':'#d8b24c'});}}}
+      // Pin 1 corner (top view at 0°): a red dot on the housing corner plus the first contact pad in red.
+      const pin1=c.b2bPin1||'tl',pu=pin1.endsWith('l')?-1:1,pv=pin1.startsWith('t')?-1:1,firstU=pu*span/2,mk=Math.min(.35,L*.12);
+      parts.push({type:'decal',plane:'top',shape:'circle',name:'Pin-1 mark',cu:pu*(W/2-mk-.08),cv:pv*(L/2-mk-.08),r:mk,u0:pu*(W/2-mk-.08)-mk,u1:pu*(W/2-mk-.08)+mk,v0:pv*(L/2-mk-.08)-mk,v1:pv*(L/2-mk-.08)+mk,z:t+h+.001,color:'#e5484d'});
+      pad(firstU-pitch*.2,firstU+pitch*.2,pv<0?-L/2-.35:L/2-.3,pv<0?-L/2+.3:L/2+.35,false,'#e5484d');
+      return {kind:'b2b',origin:'center',overhang:0,parts,half:sub?'sub':'main',height:h};
+    }
+    if(kind==='camera'){
+      // Rear modules hang in the board cutout: bottom flush with the board bottom face, total height H.
+      const through=P.cameraThrough(c),z0=through?-t:0,zt=z0+H,R=Math.min(W,L)*(key==='m12'?.43:.3),ring=(name,r,z,color)=>parts.push({type:'decal',plane:'top',shape:'circle',name,cu:0,cv:0,r,u0:-r,u1:r,v0:-r,v1:r,z:t+z,color});
+      if(key==='m12'){const holderTop=z0+Math.min(H*.42,7);
+        for(const [a,b] of [[-1,-1],[1,-1],[-1,1],[1,1]])pad(a*W*.38-.6,a*W*.38+.6,b*L*.38-.6,b*L*.38+.6);
+        box('Sensor board',-W/2,W/2,-L/2,L/2,z0,z0+.8,'#2d5a3d');box('M12 lens holder',-W/2+.6,W/2-.6,-L/2+.6,L/2-.6,z0+.8,holderTop,'#17191c');
+        post('M12 lens barrel',0,0,R,holderTop,zt-1,'#2a2e33');post('Focus ring',0,0,R*.86,zt-1,zt,'#3a3f45');
+        ring('Lens glass',R*.62,zt,'#1b2a4a');ring('Lens reflection',R*.2,zt,'#4a6ea8');
+        return {kind:'camera',origin:'center',overhang:0,parts};}
+      if(!through)for(const sgn of [-1,1])pad(-W*.3,W*.3,sgn*L/2-(sgn>0?.9:-.1),sgn*L/2-(sgn>0?.1:-.9));
+      const sub=.6,can=key.startsWith('rear');
+      box('Sensor substrate',-W/2,W/2,-L/2,L/2,z0,z0+sub,'#2d5a3d');
+      box(can?'VCM / OIS can':'Lens holder',-W/2+.05,W/2-.05,-L/2+.05,L/2-.05,z0+sub,zt-1,can?STEEL2:'#1b1d20');
+      parts.push({type:'decal',plane:'top',name:'Holder top',u0:-W/2+.4,u1:W/2-.4,v0:-L/2+.4,v1:L/2-.4,z:t+zt-1,color:can?'#b8c0c8':'#26292d'});
+      post('Lens barrel',0,0,R,zt-1,zt,'#141618');ring('Lens glass',R*.72,zt,'#1b2a4a');ring('Lens reflection',R*.22,zt,'#4a6ea8');
+      // FPC tail toward the +v side on the board (rear modules exit over the cutout edge).
+      box('FPC tail',-W*.22,W*.22,L/2-.05,L/2+(through?1.2:.6),through?0:0,.12,'#c8843a');
+      return {kind:'camera',origin:'center',overhang:0,parts};
+    }
+    if(kind==='mic'){
+      if(key.startsWith('ecm')){const r=W/2;pad(-r*.7,-r*.15,-r*.3,r*.3);pad(r*.15,r*.7,-r*.3,r*.3);
+        post('ECM capsule',0,0,r,0,H,'#c9cfd6');topCircle('Felt cover',0,0,r*.84,'#24272b');topCircle('Sound port',0,0,r*.18,'#0b0c0e');
+        return {kind:'mic',origin:'center',overhang:0,parts};}
+      const sub=Math.min(.28,H*.3),bottom=c.keepOutOpposite;
+      for(const [su2,sv2] of [[-1,-1],[1,-1],[-1,1],[1,1]])pad(su2*W/2-(su2>0?.55:-.55)-.25,su2*W/2-(su2>0?.55:-.55)+.25,sv2*L/2-(sv2>0?.5:-.5)-.2,sv2*L/2-(sv2>0?.5:-.5)+.2);
+      if(bottom)pad(-.55,.55,-.55,.55,true,'#d9b25c');
+      box('Substrate',-W/2,W/2,-L/2,L/2,0,sub,'#2d5a3d');box('Metal lid',-W/2+.08,W/2-.08,-L/2+.08,L/2-.08,sub,H,'#cfd5db');
+      if(bottom){topCircle('Bottom-port position (PCB 收音孔)',0,0,.42,'#aab3bd');topCircle('Bottom-port position (PCB 收音孔)',0,0,.26,'#cfd5db');}
+      else topCircle('Sound port',-W*.22,0,.38,'#0b0c0e');
+      top('Pin-1 mark',W/2-.7,W/2-.35,-L/2+.3,-L/2+.6,'#5b636c');
+      return {kind:'mic',origin:'center',overhang:0,parts};
+    }
+    if(kind==='receiver'){
+      springEnd();
+      box('Frame',-W/2,W/2-1.8,-L/2,L/2,0,H*.82,'#1d2024');box('Cover',-W/2+.15,W/2-1.95,-L/2+.15,L/2-.15,H*.82,H,STEEL2);
+      flat('Sound outlet',-W*.32,W*.12,-.3,.3,H,'#0b0c0e');
+      return {kind:'receiver',origin:'center',overhang:0,parts};
+    }
+    if(kind==='speaker'){
+      if(key.startsWith('r')){const r=W/2;
+        for(const sgn of [-1,1]){pad(sgn*r*.64-.8,sgn*r*.64+.8,r*.74,r*.92);box('Terminal',sgn*r*.64-.6,sgn*r*.64+.6,r*.76,r*.92,0,Math.min(1,H*.25),GOLD2);}
+        post('Frame',0,0,r,0,H,'#1d2024');topCircle('Surround',0,0,r*.9,'#2e3238');topCircle('Cone',0,0,r*.72,'#3a3f45');topCircle('Cone ring',0,0,r*.5,'#33373d');topCircle('Dust cap',0,0,r*.26,'#17191c');
+        return {kind:'speaker',origin:'center',overhang:0,parts};}
+      springEnd();
+      if(key.startsWith('box')){box('Enclosure',-W/2,W/2-1.8,-L/2,L/2,0,H,'#2a2e33');
+        const gw=Math.min(4,W*.25);flat('Sound outlet',-W/2+.4,-W/2+.4+gw,-L/2+.6,L/2-.6,H,'#17191c');for(let i=0;i<3;i++)for(let j=0;j<4;j++)topCircle('Grille hole',-W/2+.4+gw*(i+.5)/3,-L/2+.6+(L-1.2)*(j+.5)/4,.25,'#3a3f45');
+        top('Back volume label',-W/2+gw+1.2,W/2-2.6,-L/2+1,L/2-1,'#34383e');
+        return {kind:'speaker',origin:'center',overhang:0,parts};}
+      box('Frame',-W/2,W/2-1.8,-L/2,L/2,0,H,'#1d2024');
+      top('Membrane',-W/2+.6,W/2-2.4,-L/2+.6,L/2-.6,'#3a3f45');top('Diaphragm',-W/2+(W-1.8)*.3,W/2-1.8-(W-1.8)*.3,-L*.22,L*.22,'#2a2e33');
+      return {kind:'speaker',origin:'center',overhang:0,parts};
+    }
     if(kind==='spring'){
       const gold=key==='ant',metal=gold?GOLD2:'#c9d0d8',dark=gold?'#9c7a2c':'#7d868f';
       pad(-W/2,W/2,L/2-L*.45,L/2);
@@ -243,8 +318,8 @@
     top('Push-push mark',-.8,.8,-L/2+cl*.55,-L/2+cl*.55+1.6,'#7c8691');
     return {kind,origin:'center',overhang:0,parts};
   }
-  P.connectorModel=(c,t)=>{
-    if(P.ioKind(c))return ioModel(c,t);
+  P.connectorModel=(c,t,opts={})=>{
+    if(P.ioKind(c))return ioModel(c,t,opts);
     const kind=P.rfConnectorKind(c);if(!kind)return null;
     if(kind==='sma'){
       const w=c.icWidth,L=c.icHeight,s=w/6.35,tc=t/2,leg=Math.min(1.35*s,w/3),flange=1.6*s,barrel=6.4*s,r=2.9*s;

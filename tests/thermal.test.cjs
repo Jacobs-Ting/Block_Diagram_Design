@@ -79,3 +79,15 @@ test('Heat sink: analytic uniform case, energy balance, capacity and validation'
   P.state.placements=[];const a=P.addComponent('CPU',0,0,{powerW:5});P.state.placements.push({id:'a',componentId:a.id,x:60,y:40,width:12,height:12,rotation:0,side:'top'});P.state.thermal={...P.thermalDefaults};
   const bare=P.thermal.solve().peakC;P.update(a.id,{heatsinkThetaSa:6});const cooled=P.thermal.solve();assert.ok(cooled.peakC<bare-15);near(cooled.convectionW+cooled.radiationW+cooled.heatsinkW,5,.02);
 });
+test('Two-board stack: heat crosses the air gap and B2B contacts; energy balance holds',()=>{
+  const P=setup();P.state.board={...P.state.board,width:80,height:60};P.state.subBoard={...P.subBoardDefaults,width:40,height:30};
+  const b2b=P.addComponent('B2B Connector'),plug=P.addComponent('B2B Plug');P.update(b2b.id,P.ioVariantDefaults('B2B Connector','08-40-60'));P.update(plug.id,P.ioVariantDefaults('B2B Plug','08-40-60'));const hot=P.addComponent('CPU',0,0,{powerW:3,icThickness:1});
+  P.state.placements.push({id:'b',componentId:b2b.id,x:30,y:30,width:b2b.icWidth,height:b2b.icHeight,rotation:0,side:'top'},{id:'q',componentId:plug.id,x:10.3,y:10.15,width:plug.icWidth,height:plug.icHeight,rotation:0,side:'bottom',board:'sub'},{id:'h',componentId:hot.id,x:5,y:5,width:10,height:10,rotation:0,side:'top',board:'sub'});
+  assert.equal(P.boardRules.all(P.state),'');
+  const r=P.thermal.solve();assert.equal(r.boards.length,2);assert.equal(r.parts[0].board,'sub');near(r.convectionW+r.radiationW,3,.02);
+  const main=r.boards[0],under=main.T[Math.floor(35/main.cy)*main.nx+Math.floor(30/main.cx)];assert.ok(under>0,'main board is heated through the gap');assert.ok(r.stack.overlapMm2>1100&&r.stack.overlapMm2<1300);
+  // More B2B conduction → the sub board runs cooler and the main board warmer.
+  P.state.thermal={...P.thermalDefaults,b2bWPerKPerPin:.05};const r2=P.thermal.solve();assert.ok(r2.parts[0].tMax<r.parts[0].tMax);assert.ok(r2.boards[0].T.reduce((a,b)=>Math.max(a,b),0)>main.T.reduce((a,b)=>Math.max(a,b),0));
+  // Without a stack the solver result is unchanged in shape.
+  P.state.subBoard=null;P.state.placements=P.state.placements.filter(p=>!p.board);const r3=P.thermal.solve();assert.equal(r3.boards.length,1);assert.equal(r3.stack,null);
+});

@@ -97,9 +97,12 @@
     if(rfFields.length){
       panel.append(text('h3','section-title','RF / LINK BUDGET'));
       for(const [key,label,min,max,step] of rfFields){
-        field(panel,label,c[key],(value,input)=>{const ok=P.update(c.id,{[key]:value},'rf-update');if(!ok){input.value=c[key]??'';input.setCustomValidity('此數量或參數無效；減少 port 前請先移除相關連線。');input.reportValidity();}else if(step===1||c.type==='PA')render();},{name:key,number:true,min,max,step:step===1?undefined:step,nullable:step!==1,commit:true,placeholder:step===1?'':'尚未設定'});
+        field(panel,label,c[key],(value,input)=>{const ok=P.update(c.id,{[key]:value},'rf-update');if(!ok){input.value=c[key]??'';input.setCustomValidity('此數量或參數無效；減少 port 前請先移除相關連線。');input.reportValidity();}else if(step===1||c.type==='PA'||c.type==='IPEX Cable')render();},{name:key,number:true,min,max,step:step===1?undefined:step,nullable:step!==1,commit:true,placeholder:step===1?'':'尚未設定'});
       }
       if(['SMA Edge Mount','IPEX'].includes(c.type))panel.append(text('p','inspector-note','RF 接頭以被動元件模型計入 Link Budget：Loss 為接頭在工作頻率的插入損耗（請依料號 datasheet；配接線材損耗請填在連線 Loss），Max Input Level 為功率耐受上限。未填值時路徑會標示「未完成」，不會以假定值代入。'+(c.type==='SMA Edge Mount'?' 側插 SMA 須貼齊板邊，Placement 中可使用「貼齊最近板邊」。':'')));
+      if(c.type==='IPEX Cable'){const loss=P.cableLoss(c),box=text('div','pa-readout','');box.id='cable-readout';
+        box.append(text('p','inspector-note',loss===null?'填入線長與線材 Loss (dB/m) 後，會自動算出總插入損耗並計入 Link Budget；未填時路徑標示「未完成」，不會代入假定值。':`總插入損耗 ${loss.toFixed(2)} dB ＝ 線長 ${c.cableLengthMm} mm × ${c.cableLossDbPerM} dB/m（${(c.cableLengthMm/1000*c.cableLossDbPerM).toFixed(2)} dB）${Number.isFinite(c.cableConnectorLoss)?` ＋ 兩端接頭 2 × ${c.cableConnectorLoss} dB`:''}`));
+        panel.append(box,text('p','inspector-note','線材 Loss 請依線徑（如 0.81／1.13／1.37 mm）與工作頻率查 datasheet 的衰減值。線材在 Link Budget 是被動元件，接在架構圖的 RF 路徑上即可（例如 PA → IPEX Cable → Antenna）；線材不在電路板上，所以不會出現在 Placement 擺放清單。Max Input Level 選填。'));}
       if(c.type==='PA'){
         const m=P.paModel?.(c),box=text('div','pa-readout','');box.id='pa-readout';
         if(!m)box.append(text('p','inspector-note','填入 Vcc 與靜態電流 Iq（AB 類可再填工作電流 Icc），即可依 Link Budget 的輸出功率估算 DC 功耗、效率與廢熱；未填時使用下方手動功耗。'));
@@ -111,7 +114,7 @@
       if(P.isTrx(c))panel.append(text('p','inspector-note','Tx／Rx 各最多 4 路，共用本元件 RF 參數；路數會自動更新 TXn／RXn RF ports。請從具名 RF port 接線。'));
     }
     if(P.isTrx(c)||c.type==='RF Switch'||c.type==='Balun'){panel.append(text('p','inspector-note',c.type==='Balun'?'左側 BAL 為差分平衡端，右側 UNBAL 為單端；請填入 Balun 的 Loss／Max Input Level。':c.type==='RF Switch'?'左側 RF1～RFN 為分支，右側固定一個 RFC 共用端。每條切換路徑為 RFN ↔ RFC；兩端分別填入 Loss／Max Level，損耗相加。':'RF port 由 Tx／Rx 路數管理；請從對應 TXn／RXn 接線，通道會自動辨識。'));ports(c);}
-    if(!P.isScrewHole(c)){
+    if(!P.isScrewHole(c)&&!P.offBoard(c)){
       panel.append(text('h3','section-title','功耗 / POWER'));
       const pw=text('div','field-row','');
       const paModel=c.type==='PA'?P.paModel?.(c):null;
@@ -129,10 +132,27 @@
       panel.append(text('p','inspector-note',`內部淨高 ${Math.max(0,c.icThickness-r.lid-r.lidClearance).toFixed(2)} mm（外高 − 上蓋 ${r.lid} − 間隙 ${r.lidClearance} mm）；元件須距牆 ≥ ${r.sideClearance} mm（牆厚 ${r.wall} mm）。完全位於罩內的元件不算重疊；跨越牆面或過高的元件會在 Placement 與 PRD 提示。可在下方「IC 長／寬／高」自訂尺寸。${chk?` 目前罩內 ${chk.enclosed.length} 顆元件${chk.enclosed.length?`：${chk.enclosed.join('、')}`:''}。`:''}`));
     }
     if(P.ioVariants[c.type]){
-      panel.append(text('h3','section-title','機構件規格 / I/O'));
-      field(panel,'接口規格',P.ioVariant(c)[0],value=>{const d=P.ioVariantDefaults(c.type,value);if(!P.update(c.id,{connectorVariant:d.connectorVariant,packageSpec:d.packageSpec,icWidth:d.icWidth,icHeight:d.icHeight,icThickness:d.icThickness,keepOutOpposite:d.keepOutOpposite},'ic-size'))P.warn('此規格的尺寸無法放在目前位置（超出板邊或違反 Keep Out），請先調整擺放位置。');render();},{name:'connectorVariant',commit:true,choices:P.ioVariants[c.type].map(([k,label,w,l,h])=>[k,`${label}（${w} × ${l} × ${h} mm）`])});
+      panel.append(text('h3','section-title',c.category==='Audio'?'聲學元件規格 / ACOUSTIC':'機構件規格 / I/O'));
+      field(panel,P.isB2B(c)?'B2B 系列':'接口規格',P.ioVariant(c)[0],value=>{const d=P.ioVariantDefaults(c.type,value);if(!P.update(c.id,{connectorVariant:d.connectorVariant,packageSpec:d.packageSpec,icWidth:d.icWidth,icHeight:d.icHeight,icThickness:d.icThickness,keepOutOpposite:d.keepOutOpposite,...('cameraCutout' in d?{cameraCutout:d.cameraCutout}:{}),...('b2bMatedHeight' in d?{b2bMatedHeight:d.b2bMatedHeight,b2bPins:d.b2bPins}:{})},'ic-size'))P.warn('此規格的尺寸無法放在目前位置（超出板邊或違反 Keep Out），請先調整擺放位置。');render();},{name:'connectorVariant',commit:true,choices:P.ioVariants[c.type].map(([k,label,w,l,h,,pins,pitch,mated])=>[k,P.isB2B(c)?`${pitch} mm pitch · 合高 ${mated} mm（預設 ${pins}P，母座高 ${h} mm）`:`${label}（${w} × ${l} × ${h} mm）`])});
+      if(P.isB2B(c)){
+        panel.append(text('h3','section-title',P.isB2BPlug(c)?'B2B 公座 / PLUG':'B2B 母座 / RECEPTACLE'));
+        if(P.isB2BPlug(c)){const recs=P.state.components.filter(P.isB2BReceptacle);field(panel,'對插母座',c.b2bMateId??'',value=>{P.update(c.id,{b2bMateId:value||null},'ic-size');render();},{name:'b2bMateId',commit:true,choices:[['','自動（第一個未配對的母座）'],...recs.map(r=>[r.id,r.name])]});}
+        {const pair=P.b2bPairs().find(x=>x.rc?.id===c.id||x.pc?.id===c.id),chk=pair?P.b2bPairCheck(pair):null,box=text('div','pa-readout','');box.id='b2b-check';
+          const other=pair?(P.isB2BPlug(c)?pair.rc:pair.pc):null;box.append(text('p','inspector-note',`配對：${other?other.name+(pair.auto?'（自動配對）':''):'尚無'}${chk?` · ${chk.ok?'✓ 對插檢查通過（位置對齊、P1 對上、Pin 數／系列／合高一致）':'✗ '+chk.issues.join('；')}`:''}`));if(P.isB2BReceptacle(c)&&!other){const add=text('button','field-button','＋ 新增對插公座（同系列／Pin 數／合高／P1）');add.type='button';add.id='add-b2b-plug';add.onclick=()=>{const pc=P.addB2BPlugFor(c);if(pc)P.warn?.(`已新增「${pc.name}」${P.state.placements.some(p=>p.componentId===pc.id)?'並放到副板母座正下方':'；新增副板並擺放母座後，再把公座放到副板'}。`);render();};box.append(add);}
+          panel.append(box);}
+        const fail=(input,msg)=>{input.setCustomValidity(msg);input.reportValidity();},row=text('div','field-row','');
+        const pins=field(row,'Pin 數（雙排，偶數）',c.b2bPins,(value,input)=>{if(!Number.isInteger(value)||value<4||value>400||value%2){fail(input,'Pin 數須為 4–400 的偶數。');return;}if(!P.update(c.id,P.b2bChanges(c,{pins:value}),'ic-size')){fail(input,'此 Pin 數的長度放不下目前位置（超出板邊、碰到其他元件或副板端放不下），請先移動 B2B。');return;}input.setCustomValidity('');render();},{name:'b2bPins',number:true,min:4,max:400,step:2,commit:true});
+        const mated=field(row,'合高 (mm)',c.b2bMatedHeight,(value,input)=>{if(!Number.isFinite(value)||value<=c.icThickness||value>50){fail(input,`合高須大於主板端高度 ${c.icThickness} mm，且 ≤ 50 mm。`);return;}if(!P.update(c.id,P.b2bChanges(c,{mated:value}),'ic-size')){fail(input,'合高無效。');return;}input.setCustomValidity('');render();},{name:'b2bMatedHeight',number:true,min:.1,max:50,step:.05,commit:true});
+        for(const input of [pins,mated])input.addEventListener('blur',()=>{input.value=c[input.name];input.setCustomValidity('');});
+        field(row,'P1 位置（俯視 0° 時）',c.b2bPin1,value=>{P.update(c.id,{b2bPin1:value},'ic-size');render();},{name:'b2bPin1',commit:true,choices:P.b2bPin1Corners});
+        panel.append(row,text('p','inspector-note',`${P.isB2BPlug(c)?'公座放在副板朝向主板的面；高度 = 合高 − 母座高度。':'母座放在主板朝向副板的面。'}長度依 Pin 數自動計算（${P.ioVariant(c)[7]} mm pitch × ${c.b2bPins/2} pin／排 + 兩端保留），目前 ${c.icWidth} × ${c.icHeight} mm。P1 以紅點與紅色焊墊標示，位置是元件 0° 時的俯視方位，旋轉後會跟著轉；母座與公座的 P1 必須在同一個位置（俯視座標相同），系統會檢查是否對上。合高決定兩板板距。`));
+      }
+      if(c.type==='Camera Module'){const box=text('div','field-row','');
+        const chk=document.createElement('label');chk.className='field';const cb=document.createElement('input');cb.type='checkbox';cb.style.width='auto';cb.name='cameraCutout';cb.checked=!!c.cameraCutout;cb.onchange=()=>{if(!P.update(c.id,{cameraCutout:cb.checked},'ic-size')){cb.checked=!cb.checked;P.warn('無法切換：撈空區會碰到其他元件或超出板外型。');}render();};chk.append(cb,document.createTextNode(' 穿板安裝（自動產生撈空區）'));panel.append(chk);
+        if(c.cameraCutout)for(const [key,label,max] of [['cameraCutoutGap','模組與孔邊間隙 (mm)',10],['cutoutClearance','孔邊元件禁佈間距 (mm)',50]]){const input=field(box,label,c[key],(value,el)=>{const ok=P.update(c.id,{[key]:value},'ic-size');el.setCustomValidity(ok?'':'數值無效，或撈空區會碰到其他元件／超出板外型。');if(!ok)el.reportValidity();},{name:key,number:true,min:0,max,step:.05,commit:true});input.addEventListener('blur',()=>{input.value=c[key];input.setCustomValidity('');});}
+        panel.append(box);}
       if(P.cableEntry(c)){const cl=field(panel,'排線／線材插入空間 (mm)',c.cableClearance,(value,input)=>{const ok=P.update(c.id,{cableClearance:value},'ic-size');input.setCustomValidity(ok?'':'須為 0–100 mm，且插入側不可壓到其他元件。');if(!ok)input.reportValidity();},{name:'cableClearance',number:true,min:0,max:100,step:.5,commit:true});cl.addEventListener('blur',()=>{cl.value=c.cableClearance;cl.setCustomValidity('');});}
-      panel.append(text('p','inspector-note',`切換規格會套用常見外形尺寸（規劃值，請依料號 datasheet 調整下方 IC 長／寬／高）。${P.cableEntry(c)?'插入側（旋轉 0° 朝上、90° 右、180° 下、270° 左）會保留一塊排線／線材插入空間（青色虛線），其他元件不可放入。':''}${c.type==='Spring Contact'||c.type==='Pogo Pin'?'高度為自由高度（未壓縮）；組裝後的工作高度請依料號 datasheet 與機構間隙確認。':''}${P.isEdgeMount(c)?'此接口須貼齊板邊、開口朝外：在 Placement 以旋轉決定開口方向（0° 上、90° 右、180° 下、270° 左），選取後可按「貼齊最近板邊」。':['SIM Card Slot','SD Card Slot'].includes(c.type)?'旋轉決定插卡方向（開口朝向 0° 上、90° 右、180° 下、270° 左）。':''}`));
+      panel.append(text('p','inspector-note',`切換規格會套用常見外形尺寸（規劃值，請依料號 datasheet 調整下方 IC 長／寬／高）。${P.cableEntry(c)?'插入側（旋轉 0° 朝上、90° 右、180° 下、270° 左）會保留一塊排線／線材插入空間（青色虛線），其他元件不可放入。':''}${c.type==='Camera Module'?(P.cameraThrough(c)?`後鏡頭穿板安裝：放進 Placement 後會自動在模組周圍產生撈空區（模組外框外加 ${c.cameraCutoutGap} mm 間隙），撈空區跟著模組移動；Top／Bottom 兩面都不能在孔邊 ${c.cutoutClearance} mm 內放元件。高度是整顆模組高度（從板子底面算起），所以凸出板面的高度 = 模組高 − 板厚。`:'前鏡頭／M12 模組貼板安裝，鏡頭朝上；請確認機殼開孔對齊鏡頭與視角。'):''}${c.type==='Microphone'&&c.keepOutOpposite?'下開孔麥克風的收音孔在電路板上（約 Ø0.5–1.0 mm 鑽孔），背面同位置保持淨空，並請確認機殼開孔與聲學通道對齊。':''}${c.type==='Microphone'&&!c.keepOutOpposite?'上開孔麥克風的收音孔朝上，機殼開孔需對準收音孔，並保持密封墊（gasket）的空間。':''}${c.type==='Receiver'||c.type==='Speaker'?'喇叭／聽筒的出音面朝上，需搭配機殼出音孔與前後音腔；尺寸為一般規劃值，請依料號 datasheet 調整。':''}${c.type==='Spring Contact'||c.type==='Pogo Pin'?'高度為自由高度（未壓縮）；組裝後的工作高度請依料號 datasheet 與機構間隙確認。':''}${P.isEdgeMount(c)?'此接口須貼齊板邊、開口朝外：在 Placement 以旋轉決定開口方向（0° 上、90° 右、180° 下、270° 左），選取後可按「貼齊最近板邊」。':['SIM Card Slot','SD Card Slot'].includes(c.type)?'旋轉決定插卡方向（開口朝向 0° 上、90° 右、180° 下、270° 左）。':''}`));
     }
     if(!P.isScrewHole(c)&&!P.isCutout(c)&&!P.rfConnectorKind?.(c)&&!P.ioVariants[c.type]){
       panel.append(text('h3','section-title','散熱片 / HEAT SINK'));

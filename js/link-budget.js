@@ -1,6 +1,6 @@
 (function(P){
   'use strict';
-  const passive=['Filter','RF Switch','Duplexer','Balun','SMA Edge Mount','IPEX'],antenna=c=>c?.type==='Antenna'||c?.type==='GNSS Antenna';
+  const passive=['Filter','RF Switch','Duplexer','Balun','SMA Edge Mount','IPEX','IPEX Cable'],antenna=c=>c?.type==='Antenna'||c?.type==='GNSS Antenna';
   const db=x=>10*Math.log10(x),lin=x=>10**(x/10);
   function routes(trx,kind,channel){
     const results=[],rf=P.state.connections.filter(e=>e.interfaceType==='RF'&&P.rfPairRepresentative(e)&&(e.rfMode==='auto'||e.rfMode==='both'||e.rfMode===kind));
@@ -64,6 +64,7 @@
           add(label.name,-loss,kind==='rx'?loss:null,kind==='tx'?limit:null,'input');
         }
       }
+      else if(c.type==='IPEX Cable'){const loss=P.cableLoss(c);if(loss===null){warnings.push(`${c.name}：缺少線長或線材 Loss (dB/m)`);valid=false;}add(`${c.name}（${c.cableLengthMm??'—'} mm）`,-(loss??NaN),kind==='rx'?loss:null,kind==='tx'&&Number.isFinite(c.maxInput)?c.maxInput:null,'input');}
       else if(passive.includes(c.type)){const loss=requireValue(c,'rfLoss');const limit=kind==='tx'?requireValue(c,'maxInput'):c.maxInput;add(c.name,-loss,kind==='rx'?loss:null,kind==='tx'?limit:null,'input');}
       else if(c.type==='PA'&&kind==='tx')add(c.name,requireValue(c,'rfGain'),null,requireValue(c,'p1db'),'output',c.id);
       else if(c.type==='LNA'){add(c.name,requireValue(c,'rfGain'),kind==='rx'?requireValue(c,'rfNf'):null);if(kind==='tx')warnings.push(`${c.name}：Tx 計入線性 Gain，但未提供壓縮／最大輸出模型`);}
