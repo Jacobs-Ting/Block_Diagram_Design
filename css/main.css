@@ -24,3 +24,24 @@
 .pcb-keepout.cutout{fill:#f08a7e;stroke:#f08a7e;fill-opacity:.08}.pcb-keepout.cable{fill:#5fc8e8;stroke:#5fc8e8}
 .pcb-cutout{cursor:grab}.pcb-cutout.selected .pcb-cutout-edge{stroke:#fff}
 #board-radius-field[hidden],#board-height-field[hidden]{display:none}
+/* Two-board stack */
+.stack-tools{border-bottom:1px dashed #2c3a48;padding-bottom:6px}
+#stack-summary{font-size:12px;color:#9cc8f0}
+.pcb-chip.z-clash{filter:drop-shadow(0 0 .7px #ff9f43) drop-shadow(0 0 .7px #ff9f43)}
+.stack-note{display:block;color:#9cc8f0;margin:2px 0 6px}
+.pcb-chip.b2b-bad{filter:drop-shadow(0 0 .8px #ff4d4d) drop-shadow(0 0 .8px #ff4d4d)}
+.stack-note.bad{color:#ff9a9a}
+/* Imported layout (ODB++) */
+.layout-tools .layout-hint,.layout-panel .muted{font-size:12px;color:#8ea3b6}
+.layout-panel{margin:6px 0 10px}
+.layout-table-wrap{max-height:340px;overflow:auto;border:1px solid #233140;border-radius:6px}
+#layout-table{width:100%;border-collapse:collapse;font-size:12px}
+#layout-table th{position:sticky;top:0;background:#152230;text-align:left;padding:5px 8px;color:#9fb3c6;font-weight:600}
+#layout-table td{padding:3px 8px;border-top:1px solid #1d2a37}
+#layout-table tr.selected td{background:#243a4e}
+#layout-table td.muted{color:#8ea3b6}
+#layout-table .link-button{background:none;border:0;color:#7fd3b5;cursor:pointer;padding:0;font:inherit;text-decoration:underline}
+.layout-power-input{width:84px;padding:2px 6px!important;height:24px;min-height:0!important}
+.layout-part{cursor:pointer}
+.layout-part:hover polygon{stroke:#ffffff;stroke-width:.2}
+.layout-heatsink-editor{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}

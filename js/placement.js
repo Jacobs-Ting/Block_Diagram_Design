@@ -6,7 +6,7 @@
   const B=()=>P.boardOf(P.state,activeBoard)||P.state.board,boardOfP=p=>P.boardOf(P.state,P.boardIdOf(p))||P.state.board,here=()=>P.boardPlacements(P.state,activeBoard),boardName=id=>id==='sub'?(P.state.subBoard?.name||'副板'):'主板';
   for(const key of ['width','height','thickness','radius','shape'])$('board-'+key).addEventListener(key==='shape'?'change':'input',()=>{boardDraft.add(key);if(key==='shape'||key==='width')syncShapeFields();});
   // Circle boards use one diameter (width = height); the corner radius only applies to rounded rectangles.
-  function syncShapeFields(){const shape=$('board-shape').value;$('board-width-label').textContent=shape==='circle'?'直徑 Ø mm':'板寬 mm';$('board-height-field').hidden=shape==='circle';$('board-radius-field').hidden=shape!=='round';if(shape==='circle')$('board-height').value=$('board-width').value;}
+  function syncShapeFields(){const shape=$('board-shape').value,poly=shape==='poly';$('board-width').disabled=poly;$('board-height').disabled=poly;$('board-shape').querySelector('option[value="poly"]').hidden=!(activeBoard==='main'&&P.state.board.shape==='poly');$('board-width-label').textContent=shape==='circle'?'直徑 Ø mm':'板寬 mm';$('board-height-field').hidden=shape==='circle';$('board-radius-field').hidden=shape!=='round';if(shape==='circle')$('board-height').value=$('board-width').value;}
   const side=p=>p.side||'top';
   const activeSide=()=>$('placement-side').value;
   const find=id=>here().find(p=>p.componentId===id),findAny=id=>P.state.placements.find(p=>p.componentId===id);
@@ -57,9 +57,9 @@
   function overlaps(a,b){const x=size(a),y=size(b);return a.x<b.x+y.w&&a.x+x.w>b.x&&a.y<b.y+y.h&&a.y+x.h>b.y;}
   function render(){
     if(activeBoard==='sub'&&!P.state.subBoard)activeBoard='main';syncStackControls();
-    const board=B();for(const key of ['width','height','thickness'])if(!boardDraft.has(key))$('board-'+key).value=board[key];if(!boardDraft.has('shape'))$('board-shape').value=board.shape||'rect';if(!boardDraft.has('radius'))$('board-radius').value=board.cornerRadius||0;syncShapeFields();P.pcb3d.render(selected);
+    const board=B();for(const key of ['width','height','thickness'])if(!boardDraft.has(key))$('board-'+key).value=board[key];if(!boardDraft.has('shape'))$('board-shape').value=board.shape||'rect';if(!boardDraft.has('radius'))$('board-radius').value=board.cornerRadius||0;syncShapeFields();P.pcb3d.render(P.layoutUI?.selected()?'L:'+P.layoutUI.selected():selected);
     const cuts=P.boardGeom.cutouts(P.state,activeBoard),outline=P.boardGeom.path(P.boardGeom.region(board))+cuts.map(z=>P.boardGeom.path(z)).join('');$('pcb-board').setAttribute('d',outline);$('pcb-clip-path').setAttribute('d',outline);
-    const highest=face=>Math.max(0,...here().filter(p=>side(p)===face).map(p=>P.partHeightOf(P.component(p.componentId),p))),fmt=n=>Number(n.toFixed(3));
+    const highest=face=>Math.max(0,...here().filter(p=>side(p)===face).map(p=>P.partHeightOf(P.component(p.componentId),p)),...(activeBoard==='main'&&P.state.layout?P.state.layout.parts.filter(q=>q.side===face).map(q=>P.layoutPartHeight(q)+(P.layoutHasHeatsink(q)?q.heatsinkHeightMm:0)):[])),fmt=n=>Number(n.toFixed(3));
     const top=highest('top'),bottom=highest('bottom'),stack=P.stackCheck();$('height-summary').textContent=`${P.state.subBoard?boardName(activeBoard)+' · ':''}Top 最高 IC：${fmt(top)} mm · Bottom 最高 IC：${fmt(bottom)} mm · ${P.state.subBoard?'單板':'整體'}高度：${fmt(board.thickness+top+bottom)} mm${stack&&stack.total!==null?` · 雙板堆疊總高：${fmt(stack.total)} mm`:''}`;
     $('stack-summary').textContent=stack?P.stackSummary(stack):'';const zClash=new Set(stack?stack.clashIds:[]),b2bBad=new Set(stack?stack.mismatchIds:[]);
     // Edge-launch connectors overhang the board: widen the view so their barrels stay visible.
@@ -125,10 +125,13 @@
       if(P.hasHeatsink(c)){const fins=Math.max(3,Math.round(w/1.4));for(let i=0;i<fins;i++)g.append(node('rect',{x:.4+i*(w-.8)/fins,y:.4,width:Math.max(.12,(w-.8)/fins*.35),height:h-.8,fill:'#c4ccd5',opacity:.55,'pointer-events':'none',class:'pcb-heatsink'}));}
       g.append(node('circle',{cx:1.3,cy:1.3,r:.45,fill:'#f5d17d'}),node('text',{x:w/2,y:h/2,'text-anchor':'middle','font-size':Math.min(2,w/Math.max(c.name.length*.6,1)),fill:'#eef4fa'},c.name),node('text',{x:w/2,y:h/2+2.5,'text-anchor':'middle','font-size':1.2,fill:'#a1b4c7'},`${p.width} × ${p.height} mm · ${p.rotation}°`),node('title',{},`${c.name}\n${c.partNumber||'虛擬 IC'} · ${c.icPackage==='Custom'?(c.packageSpec||'自訂'):c.icPackage}${['SOT','TQFP'].includes(c.icPackage)?' '+c.icPinCount+' PIN':''}\n${P.componentPorts(c.id).length} 個介面 Port（非實體腳位）`));parts.append(g);
     }
+    // Imported layout parts (ODB++) on the main board, current face.
+    if(activeBoard==='main'&&P.state.layout&&P.layoutUI)P.layoutUI.draw(parts,activeSide());
     // P1 markers of the other board's B2B half sit above this board's parts so a covered pin 1 stays visible.
     for(const m of ghostMarks)parts.append(m);
     $('placement-message').textContent=`${P.state.subBoard?boardName(activeBoard)+' ':''}PCB ${P.boardGeom.label(board)} · 面積 ${Number(P.boardGeom.netArea(P.state,activeBoard).toFixed(1))} mm²${cuts.length?`（已扣除 ${cuts.length} 個撈空區）`:''} · ${activeSide()==='top'?'Top 上表面':'Bottom 下表面'}（共用 Top 視角 XY 座標） · 已擺放 ${P.state.placements.length} / ${P.state.components.filter(c=>!P.offBoard(c)).length} 顆 IC · ${collisions.size?collisions.size+' 顆元件重疊，請調整位置':'無元件重疊'} · 左上角為原點。虛擬尺寸供規劃使用。`;
     {const issues=shieldCheck.issues;if(issues.length)$('placement-message').textContent+=` · ⚠ 屏蔽罩：${issues.join('；')}`;for(const e of shieldCheck.shields)if(e.enclosed.length)$('placement-message').textContent+=` · 屏蔽罩「${e.name}」內含 ${e.enclosed.length} 顆元件（內部淨高 ${Math.max(0,e.innerHeight).toFixed(2)} mm）`;}
+    if(P.state.layout&&activeBoard==='main'){const L=P.state.layout.parts,on=L.filter(q=>q.side===activeSide()).length,pw=L.filter(q=>q.powerW>0);$('placement-message').textContent+=` · Layout（ODB++）元件 ${L.length} 顆（本面 ${on} 顆），已填功耗 ${pw.length} 顆 / ${Number(pw.reduce((s,q)=>s+q.powerW,0).toFixed(3))} W`;}
     {const edge=P.edgeMountIssues();if(edge.length)$('placement-message').textContent+=` · ⚠ 板邊接頭未貼齊板邊：${edge.join('、')}（選取後按「貼齊最近板邊」）`;}
     const inventory=$('inventory');inventory.replaceChildren();
     const table=document.createElement('table'),head=document.createElement('thead'),header=document.createElement('tr');
@@ -150,7 +153,7 @@
     table.append(rows);inventory.append(table);
     if(!P.state.components.length){const empty=document.createElement('p');empty.textContent='第一頁尚無元件，請先在 Architecture 新增元件。';inventory.append(empty);}
     $('inventory-count').textContent=` / ${P.state.subBoard?boardName(activeBoard)+' ':''}TOP ${here().filter(p=>side(p)==='top').length} · BOTTOM ${here().filter(p=>side(p)==='bottom').length} · 未擺放 ${P.state.components.filter(c=>!P.offBoard(c)).length-P.state.placements.length}`;
-    const editor=$('placement-editor');editor.replaceChildren();const p=find(selected);if(!p)return;
+    const editor=$('placement-editor');editor.replaceChildren();if(activeBoard==='main'&&P.layoutUI?.selected()&&P.layoutUI.editor(editor))return;const p=find(selected);if(!p)return;
     const title=document.createElement('strong');title.textContent=P.component(selected)?.name||'';editor.append(title);
     if(P.state.subBoard&&P.isB2B(P.component(p.componentId))){const pair=P.b2bPairs().find(x=>x.rc?.id===p.componentId||x.pc?.id===p.componentId),chk=pair?P.b2bPairCheck(pair):null,anchor=!!pair&&P.stackOffset().pair?.rc?.id===pair.rc?.id&&P.stackOffset().pair?.pc?.id===pair.pc?.id,note=document.createElement('small');note.className='stack-note'+(chk&&!chk.ok?' bad':'');
       note.textContent=(anchor?'對位基準：移動這對 B2B 的任一端，副板會跟著移動（公座中心對齊母座中心）。':'')+(chk?(chk.ok?'✓ 對插檢查通過：位置對齊、P1 對上、Pin 數／系列／合高一致。':'✗ '+chk.issues.join('；')):'');editor.append(note);}
@@ -162,7 +165,7 @@
     for(const [label,action] of [['旋轉 90°',()=>{const next={...p,rotation:(p.rotation+90)%360},s=size(next);if(s.w>board.width||s.h>board.height)return;commit(p,next);}],['取消擺放',()=>cancelPlacement(p.componentId)]]){const b=document.createElement('button');b.textContent=label;b.onclick=action;editor.append(b);}
   }
   function point(e){const r=svg.getBoundingClientRect(),scale=Math.min(r.width/vb.w,r.height/vb.h);return {x:(e.clientX-r.left-(r.width-vb.w*scale)/2)/scale+vb.x,y:(e.clientY-r.top-(r.height-vb.h*scale)/2)/scale+vb.y};}
-  svg.addEventListener('pointerdown',e=>{if(e.button!==0)return;const g=e.target.closest('[data-component]');selected=g?.dataset.component||null;const p=find(selected);if(p){e.preventDefault();drag={p,start:point(e),x:p.x,y:p.y};svg.setPointerCapture?.(e.pointerId);}render();});
+  svg.addEventListener('pointerdown',e=>{if(e.button!==0)return;const lp=e.target.closest('[data-layout-part]');if(lp){selected=null;drag=null;P.layoutUI.select(lp.dataset.layoutPart,{reveal:false});return;}if(P.layoutUI?.selected())P.layoutUI.select(null,{reveal:false});const g=e.target.closest('[data-component]');selected=g?.dataset.component||null;const p=find(selected);if(p){e.preventDefault();drag={p,start:point(e),x:p.x,y:p.y};svg.setPointerCapture?.(e.pointerId);}render();});
   svg.addEventListener('pointermove',e=>{if(!drag)return;const q=point(e),snap=n=>$('placement-snap').checked?Math.round(n):Math.round(n*10)/10;commit(drag.p,{x:snap(drag.x+q.x-drag.start.x),y:snap(drag.y+q.y-drag.start.y)});});
   for(const event of ['pointerup','pointercancel','lostpointercapture'])svg.addEventListener(event,()=>drag=null);
   $('place-all').onclick=()=>{for(const c of P.state.components)if(!P.offBoard(c))place(c.id);};
@@ -170,13 +173,15 @@
     if(!Number.isFinite(thickness)||thickness<0.1||thickness>100){$('board-message').textContent='板厚須為 0.1–100 mm。';return;}
     if(![width,height].every(n=>Number.isFinite(n)&&n>=minSize&&n<=1000)||here().some(p=>size(p).w>width||size(p).h>height)){ $('board-message').textContent=`板尺寸須為 ${minSize}–1000 mm，且可容納每顆 IC。`;return;}
     if(!Number.isFinite(cornerRadius)||cornerRadius<0||cornerRadius>Math.min(width,height)/2){$('board-message').textContent=`圓角 R 須為 0–${Math.min(width,height)/2} mm（不可超過短邊的一半）。`;return;}
-    const board=activeBoard==='sub'?{...P.state.subBoard,width,height,thickness,shape,cornerRadius}:{width,height,thickness,unit:'mm',shape,cornerRadius},clampTo=p=>{const s=size(p);return {...p,x:Math.max(0,Math.min(p.x,width-s.w)),y:Math.max(0,Math.min(p.y,height-s.h))};};
+    if(shape==='poly'&&(activeBoard!=='main'||P.state.board.shape!=='poly')){$('board-message').textContent='Layout 外框只能由「匯入 ODB++」產生。';return;}
+    const board=activeBoard==='sub'?{...P.state.subBoard,width,height,thickness,shape,cornerRadius}:shape==='poly'?{...P.state.board,thickness}:{width,height,thickness,unit:'mm',shape,cornerRadius},clampTo=p=>{const s=size(p);return {...p,x:Math.max(0,Math.min(p.x,width-s.w)),y:Math.max(0,Math.min(p.y,height-s.h))};};
     const moved=new Map(mine.map(p=>[p.componentId,clampTo(p)]));
     // Edge-mount parts follow the new outline before the rules are checked.
     for(const q of moved.values()){const c=P.component(q.componentId);if(!P.isEdgeMount(c))continue;const s=size(q),dir=(q.rotation/90)%4,G=P.boardGeom,r=G.radius(board),along=(t,len)=>Math.max(Math.min(r,len/2),Math.min(t,len-Math.min(r,len/2)));
       if(dir%2===0){const cx=along(q.x+s.w/2,width),Bd=G.boundary(board,dir,cx);if(Number.isFinite(Bd)){q.x=cx-s.w/2;q.y=dir===0?Bd:Bd-s.h;}}else{const cy=along(q.y+s.h/2,height),Bd=G.boundary(board,dir,cy);if(Number.isFinite(Bd)){q.y=cy-s.h/2;q.x=dir===3?Bd:Bd-s.w;}}}
     const placements=P.state.placements.map(p=>moved.get(p.componentId)&&P.boardIdOf(p)===activeBoard?moved.get(p.componentId):p),probe={...P.state,placements,...(activeBoard==='sub'?{subBoard:board}:{board})};
     const error=P.boardRules.all(probe);if(error){$('board-message').textContent='無法套用板外型：'+error+'（請先移動元件）';return;}
+    const droppedLayout=activeBoard==='main'&&P.state.layout&&shape!=='poly';if(droppedLayout){P.state.layout=null;P.layoutUI?.select?.(null,{reveal:false});}
     if(activeBoard==='sub')P.state.subBoard=board;else P.state.board=board;for(const next of moved.values())Object.assign(findAny(next.componentId),next);boardDraft.clear();$('board-message').textContent=`已套用${P.state.subBoard?boardName(activeBoard)+' ':''}PCB ${P.boardGeom.label(board)}，面積 ${Number(P.boardGeom.netArea(P.state,activeBoard).toFixed(1))} mm²；超出邊界的元件已移回板內。`;changed();};
   // ---- Sub board (B2B stack) controls ----
   function syncStackControls(){const sb=P.state.subBoard;$('sub-board-toggle').textContent=sb?'移除副板':'＋ 新增副板（B2B 堆疊）';$('board-target-field').hidden=!sb;$('sub-stack-field').hidden=!sb;$('sub-gap-field').hidden=!sb;$('sub-xray-field').hidden=!sb;
@@ -200,5 +205,5 @@
   $('placement-side').onchange=()=>{drag=null;selected=null;render();};
   $('show-ratsnest').onchange=render;$('placement-save').onclick=()=>P.saveProject();$('placement-export').onclick=()=>P.exportProject();
   P.subscribe(({type})=>{if(['tab','clear','project-load','remove'].includes(type))drag=null;if(type==='clear'||type==='project-load'){selected=null;if(type==='project-load')activeBoard='main';boardDraft.clear();$('board-message').textContent='';$('placement-rule-warning').textContent='';}if(P.ui.tab==='placement'||['clear','project-load'].includes(type))render();});
-  P.placement={render,place,size,commit,board:()=>activeBoard,setBoard:id=>{activeBoard=id==='sub'&&P.state.subBoard?'sub':'main';selected=null;render();},select:id=>{selected=id;const p=findAny(id);if(p){if(!find(id))activeBoard=P.boardIdOf(p);$('placement-side').value=side(find(id)||p);}render();}};
+  P.placement={render,place,size,commit,clearSelection:()=>{selected=null;drag=null;},board:()=>activeBoard,setBoard:id=>{activeBoard=id==='sub'&&P.state.subBoard?'sub':'main';selected=null;render();},select:id=>{selected=id;const p=findAny(id);if(p){if(!find(id))activeBoard=P.boardIdOf(p);$('placement-side').value=side(find(id)||p);}render();}};
 })(window.Planner);

@@ -2,12 +2,19 @@
   'use strict';
   const $=id=>document.getElementById(id),svg=$('pcb-3d'),NS='http://www.w3.org/2000/svg';
   let yaw=-.55,tilt=1.05,zoom=1,gesture=null,selection=null;
+  // Interactive LOD: while rotating / zooming, imported layout passives are skipped and labels are not drawn; the
+  // full scene is drawn again when the gesture ends. Frames are coalesced to one per animation frame.
+  let fast=false,frame=0,wheelTimer=0;const FAST_MIN_AREA=6,FAST_MIN_HEIGHT=1.5;
+  const nextFrame=window.requestAnimationFrame?f=>window.requestAnimationFrame(f):f=>setTimeout(f,16),cancelFrame=id=>{(window.cancelAnimationFrame||clearTimeout)(id);};
+  function schedule(){if(frame)return;frame=nextFrame(()=>{frame=0;render();});}
+  function settle(){if(frame){cancelFrame(frame);frame=0;}if(fast){fast=false;render();}}
+  const keepWhileMoving=(lp,id)=>lp.powerW>0||P.layoutHasHeatsink(lp)||id===selection||lp.w*lp.h>=FAST_MIN_AREA||P.layoutPartHeight(lp)>=FAST_MIN_HEIGHT;
   function node(tag,attrs,text){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
   function projectWorld(x,y,z){const b=P.state.board,X=x-b.width/2,Y=y-b.height/2,u=X*Math.cos(yaw)-Y*Math.sin(yaw),v=X*Math.sin(yaw)+Y*Math.cos(yaw);return {x:u,y:v*Math.cos(tilt)-z*Math.sin(tilt),depth:v*Math.sin(tilt)+z*Math.cos(tilt)};}
   // ---- Heat-up assessment (熱力圖) ----
   let thermalOn=false,thermalCache=null;
   function thermalResult(){
-    const s=P.state,key=JSON.stringify([s.board,s.subBoard,s.thermal,s.placements.map(p=>[p.componentId,p.x,p.y,p.width,p.height,p.rotation,p.side,p.board,p.subX,p.subY]),(()=>{const rows=P.linkBudget.evaluate();return s.components.map(c=>{const q=P.componentPower(c,rows);return [c.id,q.heatW,q.peakHeatW,c.heatsinkThetaSa,c.heatsinkThetaCs,c.icThickness,c.b2bMatedHeight];});})()]);
+    const s=P.state,key=JSON.stringify([s.board.width,s.board.height,s.board.thickness,s.board.shape,s.board.cornerRadius,s.board.outline?.length,s.layout?.parts.map(p=>[p.id,p.powerW,p.height,p.heatsinkThetaSa,p.heatsinkThetaCs,p.heatsinkHeightMm]),s.subBoard,s.thermal,s.placements.map(p=>[p.componentId,p.x,p.y,p.width,p.height,p.rotation,p.side,p.board,p.subX,p.subY]),(()=>{const rows=P.linkBudget.evaluate();return s.components.map(c=>{const q=P.componentPower(c,rows);return [c.id,q.heatW,q.peakHeatW,c.heatsinkThetaSa,c.heatsinkThetaCs,c.icThickness,c.b2bMatedHeight];});})()]);
     if(thermalCache?.key===key)return thermalCache;
     const previous=thermalCache?.result,result=P.thermal.solve(s,s.thermal,{initial:previous?.Tall});const images={};
     // One heat-map image per board.
@@ -36,7 +43,7 @@
       i.onchange=()=>{const next={...P.state.thermal,[key]:Number(i.value)};if(i.value===''||!P.validThermal(next)){i.value=P.state.thermal[key];return;}P.state.thermal=next;P.notify('thermal-update');};l.append(i);controls.append(l);}
     const peak=el('label'),box=el('input');box.type='checkbox';box.name='usePeak';box.checked=s.usePeak;box.onchange=()=>{P.state.thermal={...P.state.thermal,usePeak:box.checked};P.notify('thermal-update');};peak.append(box,document.createTextNode(' 使用峰值功耗（最壞情況）'));controls.append(peak);
     panel.append(controls);
-    if(!P.state.placements.length){panel.append(el('p','尚未擺放任何元件；請先將 IC 放到 Top／Bottom。','thermal-empty'));return;}
+    if(!P.state.placements.length&&!P.state.layout?.parts.length){panel.append(el('p','尚未擺放任何元件；請先將 IC 放到 Top／Bottom。','thermal-empty'));return;}
     if(!(result.totalW>0)){panel.append(el('p','已擺放元件都沒有功耗資料。請在 Architecture 選取元件，於 Properties「功耗 / POWER」填入典型功耗 (W)。','thermal-empty'));return;}
     panel.append(el('p',`總功耗 ${result.totalW.toFixed(2)} W（對流散出 ${result.convectionW.toFixed(2)} W · 輻射散出 ${result.radiationW.toFixed(2)} W${result.heatsinkW>0?` · 散熱片帶走 ${result.heatsinkW.toFixed(2)} W`:''}）· 最高板溫 ${result.peakC.toFixed(1)} °C（溫升 ${result.peakDt.toFixed(1)} °C）· 熱擴散特徵長度約 ${result.spreadingMm.toFixed(0)} mm · 網格 ${result.nx}×${result.ny}${result.converged?'':' · ⚠ 未完全收斂'}`,'thermal-summary'));
     {const over=result.totalW>result.capacityW,b=P.state.board,need=result.requiredHConv;
@@ -45,7 +52,7 @@
       panel.append(el('p',`⚠ 超過 ${P.thermalScale.max} °C（色階上限，以紫紅色標示）：只靠電路板自然散熱無法帶走這些熱量。高溫元件：${hot||'—'}。實際設計需加散熱片、導熱墊／銅塊導熱至機殼、熱過孔或風扇；可先將 h 調到 25–100（強制風冷）評估。功率密度超過約 1 W/cm² 的元件通常需要額外散熱。`,'thermal-warning'));}
     const table=el('table'),hr=el('tr');['排名','元件',P.state.subBoard?'板／面':'面','散熱片','功耗 (W)','功率密度 (W/cm²)','元件下方最高溫 (°C)','平均溫 (°C)'].forEach(h=>hr.append(el('th',h)));const thead=el('thead');thead.append(hr);table.append(thead);const tb=el('tbody');
     result.parts.filter(p=>p.power>0||p.missing).forEach((p,i)=>{const tr=el('tr');if(i===0&&p.power>0)tr.className='thermal-hottest';const sw=el('span',undefined,'thermal-swatch');sw.style.background=heatColor(result,p.dtMax);const name=el('td');name.append(sw,document.createTextNode(p.name));
-      const sel=el('button','顯示');sel.className='thermal-select';sel.onclick=()=>P.placement.select(p.id);name.append(sel);
+      const sel=el('button','顯示');sel.className='thermal-select';sel.onclick=()=>p.layout?P.layoutUI?.select(p.id.slice(2)):P.placement.select(p.id);name.append(sel);
       tr.append(el('td',String(i+1)),name,el('td',P.state.subBoard?`${p.board==='sub'?'副板':'主板'} ${p.side.toUpperCase()}`:p.side.toUpperCase()),el('td',p.heatsink?`θ ${(p.heatsink.thetaSa+(p.heatsink.thetaCs||0)).toFixed(1)} °C/W · ${p.heatsink.heatW.toFixed(2)} W`:'—'),el('td',p.missing?'未填':p.power.toFixed(2)),el('td',p.density.toFixed(3)),el('td',p.tMax.toFixed(1)),el('td',p.tAvg.toFixed(1)));tb.append(tr);});
     table.append(tb);const wrap=el('div',undefined,'budget-table-wrap');wrap.append(table);panel.append(wrap);
     const unpowered=result.parts.filter(p=>p.missing).length;
@@ -67,17 +74,18 @@
       for(const [i,indices] of [[0,[0,3,2,1]],[1,[0,1,5,4]],[2,[1,2,6,5]],[3,[2,3,7,6]],[4,[3,0,4,7]],[5,[4,5,6,7]]]){
         const ps=indices.map(k=>vertices[k]),g=node('g',id?{'data-component':id,class:isPad?'pcb-lead':'pcb-solid'}:{}),poly=node('polygon',{points:ps.map(p=>`${p.x},${p.y}`).join(' '),fill:color,stroke:id===selected?'#fff':'#102d32','stroke-width':id===selected?.5:.18});
         g.append(poly,node('polygon',{points:poly.getAttribute('points'),fill:i===5?'#ffffff':'#000000',opacity:i===5?.06:[.4,.22,.38,.15,.3][i],'pointer-events':'none'}));
-        if(id)g.append(node('title',{},label));
-        if(i===(mount==='bottom'?0:5)&&id&&!isPad){const center=project(x+w/2,y+h/2,mount==='bottom'?z-.02:z+height+.02);g.append(node('text',{x:center.x,y:center.y,'text-anchor':'middle','font-size':Math.min(2,w/Math.max(label.split('\n')[0].length*.6,1)),fill:'#ffffff','pointer-events':'none'},label.split('\n')[0]));}
+        if(id&&!fast)g.append(node('title',{},label));
+        if(!fast&&i===(mount==='bottom'?0:5)&&id&&!isPad){const center=project(x+w/2,y+h/2,mount==='bottom'?z-.02:z+height+.02);g.append(node('text',{x:center.x,y:center.y,'text-anchor':'middle','font-size':Math.min(2,w/Math.max(label.split('\n')[0].length*.6,1)),fill:'#ffffff','pointer-events':'none'},label.split('\n')[0]));}
         (id?(mount==='bottom'?bottomFaces:faces):boardFaces).push({depth:ps.reduce((s,p)=>s+p.depth,0)/4,node:g});
       }
     }
     // Board slab: outline (rectangle / rounded rectangle / circle) with through cutouts. Every loop is convex, so
     // walls are back-face culled; the visible face (top or bottom) is painted last with the cutouts as holes.
-    const G=P.boardGeom,cuts=G.cutouts(P.state,spec.id),outlineLoops=[{pts:G.points(G.region(b),12),hole:false},...cuts.map(z=>({pts:G.points(z,10),hole:true}))];
+    const G=P.boardGeom,cuts=G.cutouts(P.state,spec.id),outlineLoops=[{pts:G.points(G.region(b),12),hole:false},...(G.region(b).holes||[]).map(h=>({pts:h,hole:true})),...cuts.map(z=>({pts:G.points(z,10),hole:true}))];
     const camera=[Math.sin(yaw)*Math.sin(tilt),Math.cos(yaw)*Math.sin(tilt)],aboveBoard=Math.cos(tilt)>=0;
-    for(const loop of outlineLoops){const q=loop.pts,n=q.length,cx=q.reduce((sum,p)=>sum+p[0],0)/n,cy=q.reduce((sum,p)=>sum+p[1],0)/n;
-      for(let i=0;i<n;i++){const a=q[i],c2=q[(i+1)%n],mx=(a[0]+c2[0])/2,my=(a[1]+c2[1])/2;let nx=c2[1]-a[1],ny=-(c2[0]-a[0]);if(nx*(mx-cx)+ny*(my-cy)<0){nx=-nx;ny=-ny;}if(loop.hole){nx=-nx;ny=-ny;}
+    for(const loop of outlineLoops){const q=loop.pts,n=q.length;let area2=0;for(let i=0;i<n;i++){const a=q[i],c2=q[(i+1)%n];area2+=a[0]*c2[1]-c2[0]*a[1];}
+      // Outward edge normal from the loop's winding (works for concave layout outlines); holes face into the hole.
+      for(let i=0;i<n;i++){const a=q[i],c2=q[(i+1)%n];let nx=c2[1]-a[1],ny=-(c2[0]-a[0]);if(area2<0){nx=-nx;ny=-ny;}if(loop.hole){nx=-nx;ny=-ny;}
         const len=Math.hypot(nx,ny)||1,facing=(nx*camera[0]+ny*camera[1])/len;if(facing<=1e-9)continue;
         const ps=[[a[0],a[1],0],[c2[0],c2[1],0],[c2[0],c2[1],b.thickness],[a[0],a[1],b.thickness]].map(v=>project(...v));points.push(...ps);
         const g=node('g',{'pointer-events':'none',...(xray?{opacity:.22}:{})}),pts=ps.map(p=>`${p.x},${p.y}`).join(' ');g.append(node('polygon',{points:pts,fill:loop.hole?'#1f5c49':'#28775e',stroke:'#102d32','stroke-width':.05}),node('polygon',{points:pts,fill:'#000',opacity:.12+.3*(1-facing)}));
@@ -169,6 +177,14 @@ const qw=q.rotation%180?q.height:q.width,qh=q.rotation%180?q.width:q.height,zt=m
         for(let k=0;k<fins;k++){const fx=p.x+body.x+k*pitch+(pitch-t)/2;box(fx,p.y+body.y,t,body.h,mount==='bottom'?zb-finH:zb+base,finH,'#c9d1da',c.id,hsLabel,true,mount);}}
       geometry.pads.forEach((pad,index)=>{const r=P.icRect(pad,c,p.rotation);const leadHeight=Math.min(.25,c.icThickness*.35);box(p.x+r.x,p.y+r.y,r.w,r.h,mount==='bottom'?-leadHeight:b.thickness,leadHeight,'#bbc3cc',c.id,`${c.name} · ${c.icPackage} lead ${index+1}`,true,mount);});
     }
+    // Imported layout parts (ODB++) on the main board: bounding boxes with their (or estimated) heights.
+    if(spec.id==='main'&&P.state.layout){const heat=thermalOn?thermalResult():null,byId=heat?.result.totalW>0?new Map(heat.result.parts.filter(x=>x.layout).map(x=>[x.id,x])):null;
+      for(const lp of P.state.layout.parts){const id='L:'+lp.id;if(fast&&!keepWhileMoving(lp,id)){points.push(project(lp.x,lp.y,0),project(lp.x+lp.w,lp.y+lp.h,0));continue;}const h=P.layoutPartHeight(lp),mount=lp.side,ph=byId?.get(id),label=`${lp.refdes}${lp.part?' · '+lp.part:''}${lp.pkg?' · '+lp.pkg:''}\n${lp.powerW>0?`功耗 ${lp.powerW} W`:'功耗未設定'}${ph?` · ${ph.tMax.toFixed(1)} °C`:''}`;
+        box(lp.x,lp.y,Math.max(lp.w,.05),Math.max(lp.h,.05),mount==='bottom'?-h:b.thickness,Math.max(h,.02),ph?heatColor(heat.result,ph.dtMax):lp.powerW>0?'#6b4220':'#23282f',id,label,false,mount);
+        // Heat sink drawn on top of the part body (base plate + fins), like a page-1 component's.
+        if(P.layoutHasHeatsink(lp)){const H=lp.heatsinkHeightMm,base=Math.min(1,H*.2),finH=H-base,bw=Math.max(lp.w,.05),fins=Math.max(3,Math.round(bw/1.6)),pitch=bw/fins,t=Math.min(.5,pitch*.45),hsLabel=`${lp.refdes} 散熱片\nθsa ${lp.heatsinkThetaSa} °C/W · θcs ${lp.heatsinkThetaCs} °C/W · 高 ${H} mm`,zb=mount==='bottom'?-h-base:b.thickness+h;
+          box(lp.x,lp.y,bw,Math.max(lp.h,.05),zb,base,'#aeb8c3',id,hsLabel,true,mount);
+          if(!fast||fins<=40)for(let k=0;k<fins;k++)box(lp.x+k*pitch+(pitch-t)/2,lp.y,t,Math.max(lp.h,.05),mount==='bottom'?zb-finH:zb+base,finH,'#c9d1da',id,hsLabel,true,mount);}}}
     spec.clip=boardClip;
     }
     {const {project,faces,bottomFaces,board:b}=specs[0],mainPl=P.boardPlacements(P.state,'main');
@@ -208,7 +224,7 @@ const qw=q.rotation%180?q.height:q.width,qh=q.rotation%180?q.width:q.height,zt=m
     if(thermalOn){const {result}=heat,face=above?'top':'bottom',labels=node('g',{'data-layer':'thermal-labels','pointer-events':'none'});
       // In a stack, parts on the facing sides that sit under the other board are hidden from view: no label.
       const hidden=p=>{if(!sb||!chk)return false;const own=p.board||'main',facing=own==='main'?chk.faceMain:chk.faceSub;if(p.side!==facing)return false;const other=own==='main'?{...P.boardGeom.region(sb),x:off.x,y:off.y}:P.boardGeom.region(P.state.board),dx=own==='main'?0:off.x,dy=own==='main'?0:off.y;return P.boardGeom.inRound(other,p.x+dx,p.y+dy,0);};
-      if(result.totalW>0)result.parts.filter(p=>p.power>0&&p.side===face&&!hidden(p)).forEach((p,i)=>{const spec=specs.find(x=>x.id===(p.board||'main'))||specs[0],c=P.component(p.id),h=(c?.icThickness||1)+.6,q=spec.project(p.x,p.y,face==='top'?spec.board.thickness+h:-h),over=p.tMax>P.thermalScale.max,txt=`${p.tMax.toFixed(1)}°C${over?' 超溫':''}`,w=txt.length*.95+1.2;
+      if(result.totalW>0)result.parts.filter(p=>p.power>0&&p.side===face&&!hidden(p)).forEach((p,i)=>{const spec=specs.find(x=>x.id===(p.board||'main'))||specs[0],c=p.layout?null:P.component(p.id),lp=p.layout?P.state.layout?.parts.find(x=>'L:'+x.id===p.id):null,h=(lp?P.layoutPartHeight(lp):c?.icThickness||1)+.6,q=spec.project(p.x,p.y,face==='top'?spec.board.thickness+h:-h),over=p.tMax>P.thermalScale.max,txt=`${p.tMax.toFixed(1)}°C${over?' 超溫':''}`,w=txt.length*.95+1.2;
         labels.append(node('rect',{x:q.x-w/2,y:q.y-1.5,width:w,height:2.1,rx:.5,fill:over?'#a21caf':i===0?'#b4231d':'#10161ecc',stroke:'#fff','stroke-width':.08}),node('text',{x:q.x,y:q.y,'text-anchor':'middle','font-size':1.45,'font-weight':700,fill:'#fff'},txt));});
       if(labels.childNodes.length)svg.append(labels);}
     const minX=Math.min(...points.map(p=>p.x)),maxX=Math.max(...points.map(p=>p.x)),minY=Math.min(...points.map(p=>p.y)),maxY=Math.max(...points.map(p=>p.y)),w=(maxX-minX+14)/zoom,h=(maxY-minY+14)/zoom;
@@ -220,11 +236,11 @@ const qw=q.rotation%180?q.height:q.width,qh=q.rotation%180?q.width:q.height,zt=m
   $('reset-3d').onclick=()=>{yaw=-.55;tilt=1.05;zoom=1;render();};
   $('thermal-toggle').onclick=()=>{thermalOn=!thermalOn;$('thermal-toggle').setAttribute('aria-pressed',String(thermalOn));$('thermal-toggle').textContent=thermalOn?'關閉發熱評估':'啟動發熱評估';if(thermalOn)view(true);else render();thermalPanel();};
   svg.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();gesture={x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,id:e.target.closest('[data-component]')?.dataset.component};svg.setPointerCapture?.(e.pointerId);svg.focus();});
-  svg.addEventListener('pointermove',e=>{if(!gesture)return;yaw+=(e.clientX-gesture.x)*.01;tilt=Math.max(-Math.PI,Math.min(Math.PI,tilt+(e.clientY-gesture.y)*.01));gesture.x=e.clientX;gesture.y=e.clientY;render();});
-  svg.addEventListener('pointerup',e=>{const g=gesture;gesture=null;if(g&&Math.hypot(e.clientX-g.startX,e.clientY-g.startY)<4&&g.id)P.placement.select(g.id);});
-  for(const event of ['pointercancel','lostpointercapture'])svg.addEventListener(event,()=>gesture=null);
-  svg.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.4,Math.min(4,zoom*Math.exp(-e.deltaY*.001)));render();},{passive:false});
+  svg.addEventListener('pointermove',e=>{if(!gesture)return;yaw+=(e.clientX-gesture.x)*.01;tilt=Math.max(-Math.PI,Math.min(Math.PI,tilt+(e.clientY-gesture.y)*.01));gesture.x=e.clientX;gesture.y=e.clientY;if(!fast&&P.state.layout?.parts.length&&Math.hypot(e.clientX-gesture.startX,e.clientY-gesture.startY)>=4)fast=true;if(fast)schedule();else render();});
+  svg.addEventListener('pointerup',e=>{const g=gesture;gesture=null;settle();if(g&&Math.hypot(e.clientX-g.startX,e.clientY-g.startY)<4&&g.id){if(g.id.startsWith('L:'))P.layoutUI?.select(g.id.slice(2));else{P.layoutUI?.select?.(null,{reveal:false});P.placement.select(g.id);}}});
+  for(const event of ['pointercancel','lostpointercapture'])svg.addEventListener(event,()=>{gesture=null;settle();});
+  svg.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.4,Math.min(4,zoom*Math.exp(-e.deltaY*.001)));if(P.state.layout?.parts.length){fast=true;schedule();clearTimeout(wheelTimer);wheelTimer=setTimeout(settle,180);}else render();},{passive:false});
   svg.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-','='].includes(e.key))return;e.preventDefault();if(e.key==='ArrowLeft')yaw-=.1;if(e.key==='ArrowRight')yaw+=.1;if(e.key==='ArrowUp')tilt=Math.min(Math.PI,tilt+.1);if(e.key==='ArrowDown')tilt=Math.max(-Math.PI,tilt-.1);if(e.key==='+'||e.key==='=')zoom=Math.min(4,zoom*1.1);if(e.key==='-')zoom=Math.max(.4,zoom/1.1);render();});
   P.subscribe(({type})=>{if(['tab','clear','project-load','remove'].includes(type))gesture=null;if(thermalOn&&P.ui.tab==='placement'&&!['selection','tab','warning','mode'].includes(type)){render();thermalPanel();}});
-  P.pcb3d={render,project:projectWorld,thermal:()=>thermalOn?thermalResult().result:null,thermalPanel};
+  P.pcb3d={render,interactive:()=>fast,project:projectWorld,thermal:()=>thermalOn?thermalResult().result:null,thermalPanel};
 })(window.Planner);

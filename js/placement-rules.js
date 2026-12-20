@@ -54,8 +54,13 @@
   const G={};
   G.shapes=[['rect','矩形'],['round','圓角矩形'],['circle','圓形']];
   G.radius=b=>{const s=b.shape||'rect';return s==='circle'?Math.min(b.width,b.height)/2:s==='round'?Math.max(0,Math.min(Number(b.cornerRadius)||0,b.width/2,b.height/2)):0;};
-  G.region=b=>({x:0,y:0,w:b.width,h:b.height,r:G.radius(b)});
-  G.inRound=(z,x,y,tol=1e-6)=>{if(x<z.x-tol||x>z.x+z.w+tol||y<z.y-tol||y>z.y+z.h+tol)return false;const r=z.r||0;if(r<=0)return true;const qx=Math.max(z.x+r,Math.min(x,z.x+z.w-r)),qy=Math.max(z.y+r,Math.min(y,z.y+z.h-r));return Math.hypot(x-qx,y-qy)<=r+tol;};
+  // Imported layout outline (ODB++ profile): shape 'poly' with outline [[x,y]…] and holes [[[x,y]…]…], mm, y down.
+  G.region=b=>(b.shape==='poly'?{x:0,y:0,w:b.width,h:b.height,r:0,poly:b.outline,holes:b.holes||[]}:{x:0,y:0,w:b.width,h:b.height,r:G.radius(b)});
+  G.pip=(poly,x,y)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])c=!c;}return c;};
+  G.edgeDist=(poly,x,y)=>{let m=Infinity;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[j],b=poly[i],dx=b[0]-a[0],dy=b[1]-a[1],L=dx*dx+dy*dy,t=L?Math.max(0,Math.min(1,((x-a[0])*dx+(y-a[1])*dy)/L)):0;m=Math.min(m,Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy));}return m;};
+  G.polyArea=pts=>{let s=0;for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];s+=a[0]*b[1]-b[0]*a[1];}return Math.abs(s)/2;};
+  const inPoly=(z,x,y,tol)=>{const inside=G.pip(z.poly,x,y)&&!(z.holes||[]).some(h=>G.pip(h,x,y));if(inside||tol<=0)return inside;return G.edgeDist(z.poly,x,y)<=tol||(z.holes||[]).some(h=>G.edgeDist(h,x,y)<=tol);};
+  G.inRound=(z,x,y,tol=1e-6)=>{if(z.poly)return inPoly(z,x,y,tol);if(x<z.x-tol||x>z.x+z.w+tol||y<z.y-tol||y>z.y+z.h+tol)return false;const r=z.r||0;if(r<=0)return true;const qx=Math.max(z.x+r,Math.min(x,z.x+z.w-r)),qy=Math.max(z.y+r,Math.min(y,z.y+z.h-r));return Math.hypot(x-qx,y-qy)<=r+tol;};
   G.containsPoint=(b,x,y,tol)=>G.inRound(G.region(b),x,y,tol);
   // Does the axis-aligned rectangle a overlap the rounded rectangle z (touching does not count)?
   G.rectHitsRound=(a,z)=>{const r=z.r||0;if(r<=1e-9)return hit(a,z);const cx0=z.x+r,cx1=z.x+z.w-r,cy0=z.y+r,cy1=z.y+z.h-r,dx=Math.max(0,cx0-(a.x+a.w),a.x-cx1),dy=Math.max(0,cy0-(a.y+a.h),a.y-cy1);return Math.hypot(dx,dy)<r-1e-8;};
@@ -72,13 +77,14 @@
   G.edgeGap=(b,a,dir)=>{const t=dir%2?a.y+a.h/2:a.x+a.w/2,B=G.boundary(b,dir,t);if(!Number.isFinite(B))return Infinity;return [a.y-B,B-(a.x+a.w),B-(a.y+a.h),a.x-B][dir];};
   // How far (degrees) the mouth axis deviates from the outline normal (0 on straight edges).
   G.edgeAngle=(b,a,dir)=>{const r=G.radius(b),t=dir%2?a.y+a.h/2:a.x+a.w/2,d=G.edgeOffset(b,dir,t);return r>0&&d>0?Math.asin(Math.min(1,d/r))*180/Math.PI:0;};
-  G.roundArea=z=>z.w*z.h-(4-Math.PI)*(z.r||0)**2;
+  G.roundArea=z=>z.poly?G.polyArea(z.poly)-(z.holes||[]).reduce((s,h)=>s+G.polyArea(h),0):z.w*z.h-(4-Math.PI)*(z.r||0)**2;
   G.area=b=>G.roundArea(G.region(b));
   const num=n=>Number(Number(n).toFixed(3));
-  G.label=b=>{const s=b.shape||'rect';return s==='circle'?`圓形 Ø${num(b.width)} mm`:s==='round'?`${num(b.width)} × ${num(b.height)} mm（圓角 R${num(G.radius(b))}）`:`${num(b.width)} × ${num(b.height)} mm`;};
-  G.path=z=>{const {x,y,w,h}=z,r=z.r||0;if(r<=1e-9)return `M${x} ${y}H${x+w}V${y+h}H${x}Z`;return `M${x+r} ${y}H${x+w-r}A${r} ${r} 0 0 1 ${x+w} ${y+r}V${y+h-r}A${r} ${r} 0 0 1 ${x+w-r} ${y+h}H${x+r}A${r} ${r} 0 0 1 ${x} ${y+h-r}V${y+r}A${r} ${r} 0 0 1 ${x+r} ${y}Z`;};
+  G.label=b=>{const s=b.shape||'rect';if(s==='poly')return `Layout 外框 ${num(b.width)} × ${num(b.height)} mm`;return s==='circle'?`圓形 Ø${num(b.width)} mm`:s==='round'?`${num(b.width)} × ${num(b.height)} mm（圓角 R${num(G.radius(b))}）`:`${num(b.width)} × ${num(b.height)} mm`;};
+  const polyPath=pts=>'M'+pts.map(p=>`${p[0]} ${p[1]}`).join('L')+'Z';
+  G.path=z=>{if(z.poly)return polyPath(z.poly)+(z.holes||[]).map(polyPath).join('');const {x,y,w,h}=z,r=z.r||0;if(r<=1e-9)return `M${x} ${y}H${x+w}V${y+h}H${x}Z`;return `M${x+r} ${y}H${x+w-r}A${r} ${r} 0 0 1 ${x+w} ${y+r}V${y+h-r}A${r} ${r} 0 0 1 ${x+w-r} ${y+h}H${x+r}A${r} ${r} 0 0 1 ${x} ${y+h-r}V${y+r}A${r} ${r} 0 0 1 ${x+r} ${y}Z`;};
   // Sampled outline polygon (clockwise on screen), for the 3D board walls.
-  G.points=(z,seg=10)=>{const r=z.r||0;if(r<=1e-9)return [[z.x,z.y],[z.x+z.w,z.y],[z.x+z.w,z.y+z.h],[z.x,z.y+z.h]];const out=[];
+  G.points=(z,seg=10)=>{if(z.poly)return z.poly.map(p=>[p[0],p[1]]);const r=z.r||0;if(r<=1e-9)return [[z.x,z.y],[z.x+z.w,z.y],[z.x+z.w,z.y+z.h],[z.x,z.y+z.h]];const out=[];
     for(const [cx,cy,a0] of [[z.x+z.w-r,z.y+r,-Math.PI/2],[z.x+z.w-r,z.y+z.h-r,0],[z.x+r,z.y+z.h-r,Math.PI/2],[z.x+r,z.y+r,Math.PI]])for(let i=0;i<=seg;i++){const a=a0+Math.PI/2*i/seg,q=[cx+r*Math.cos(a),cy+r*Math.sin(a)],last=out[out.length-1];if(!last||Math.hypot(q[0]-last[0],q[1]-last[1])>1e-6)out.push(q);}
     if(out.length>1&&Math.hypot(out[0][0]-out.at(-1)[0],out[0][1]-out.at(-1)[1])<1e-6)out.pop();return out;};
   // Cutout region of a placed cutout component (no clearance).
@@ -88,7 +94,8 @@
   G.cutouts=(state=P.state,id='main')=>P.boardPlacements(state,id).map(p=>{const c=state.components.find(c=>c.id===p.componentId);return P.isCutout?.(c)?{p,c,...G.cutoutRegion(p,c)}:P.cameraThrough?.(c)?{p,c,camera:true,...G.cameraRegion(p,c)}:null;}).filter(Boolean);
   G.netArea=(state=P.state,id='main')=>P.boardOf(state,id)?G.area(P.boardOf(state,id))-G.cutouts(state,id).reduce((sum,z)=>sum+G.roundArea(z),0):0;
   G.solidAt=(state,x,y,cuts=G.cutouts(state),id='main')=>G.containsPoint(P.boardOf(state,id),x,y,0)&&!cuts.some(z=>G.inRound(z,x,y,-1e-9));
-  G.validBoard=b=>!!b&&['width','height'].every(k=>Number.isFinite(b[k])&&b[k]>=10&&b[k]<=1000)&&['rect','round','circle'].includes(b.shape||'rect')&&Number.isFinite(b.cornerRadius??0)&&(b.cornerRadius??0)>=0&&(b.cornerRadius??0)<=Math.min(b.width,b.height)/2+1e-9&&((b.shape||'rect')!=='circle'||Math.abs(b.width-b.height)<1e-9);
+  const validPts=p=>Array.isArray(p)&&p.length>=3&&p.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite));
+  G.validBoard=b=>(b?.shape==='poly')?['width','height'].every(k=>Number.isFinite(b[k])&&b[k]>0&&b[k]<=2000)&&Number.isFinite(b.thickness)&&validPts(b.outline)&&Array.isArray(b.holes||[])&&(b.holes||[]).every(validPts):!!b&&['width','height'].every(k=>Number.isFinite(b[k])&&b[k]>=10&&b[k]<=1000)&&['rect','round','circle'].includes(b.shape||'rect')&&Number.isFinite(b.cornerRadius??0)&&(b.cornerRadius??0)>=0&&(b.cornerRadius??0)<=Math.min(b.width,b.height)/2+1e-9&&((b.shape||'rect')!=='circle'||Math.abs(b.width-b.height)<1e-9);
   P.boardGeom=G;
   function zones(p,c){const r=rect(p),out=[];if(P.isCutout?.(c)||P.cameraThrough?.(c)){const z=P.isCutout(c)?G.cutoutRegion(p,c):G.cameraRegion(p,c),cl=c.cutoutClearance||0;for(const face of ['top','bottom'])out.push({x:z.x-cl,y:z.y-cl,w:z.w+2*cl,h:z.h+2*cl,r:z.r+cl,side:face,owner:p.componentId,kind:'cutout'});return out;}
     if(P.cableEntry?.(c)&&c.cableClearance>0){const d=c.cableClearance,dir=(p.rotation/90)%4;out.push({...[{x:r.x,y:r.y-d,w:r.w,h:d},{x:r.x+r.w,y:r.y,w:d,h:r.h},{x:r.x,y:r.y+r.h,w:r.w,h:d},{x:r.x-d,y:r.y,w:d,h:r.h}][dir],side:side(p),owner:p.componentId,kind:'cable'});}
@@ -171,6 +178,17 @@
     return {gap,allowance,offset:off,b2bCount:mounted.length,pairs:pairChecks,mismatchIds:[...new Set(pairChecks.filter(x=>!x.check.ok).flatMap(x=>[x.pair.rc?.id,x.pair.pc?.id]).filter(Boolean))],issues,clashes,clashIds:[...ids],total,subZ0,zMin,zMax,faceMain,faceSub};};
   P.stackSummary=s=>{const f=n=>Number(n.toFixed(3));if(!s)return '';if(s.gap===null)return `⚠ ${s.issues.join('；')}`;
     return `板距（B2B 合高）${f(s.gap)} mm · 元件可用高度 ${f(Math.max(0,s.allowance))} mm（扣最小間隙）· 副板偏移 X ${f(s.offset.x)} / Y ${f(s.offset.y)} mm · 堆疊總高 ${f(s.total)} mm${s.clashes.length?` · ⚠ Z 向干涉 ${s.clashes.length} 處：${s.clashes.slice(0,3).join('；')}${s.clashes.length>3?'…':''}`:' · 無 Z 向干涉'}${s.issues.length?` · ⚠ ${s.issues.join('；')}`:''}`;};
+  // ---- Imported layout (ODB++) ----
+  // state.layout = {source, layers, copperLayers, parts:[{id, refdes, part, pkg, side, x, y, w, h (axis-aligned box),
+  // cx, cy, rotation, bodyW, bodyL, poly (rotated body outline), height|null, pins, powerW|null}]} on the main board.
+  P.layoutHeightGuess=refdes=>{const p=String(refdes).toUpperCase().replace(/[^A-Z].*$/,'');return /^(U|IC|Q)$/.test(p)?1.0:/^(R|C|L|FB|D|LED)$/.test(p)?.5:/^(J|P|CN|CON|X)$/.test(p)?3.0:/^(Y|XTAL|OSC)$/.test(p)?.8:/^(SW|S|BT)$/.test(p)?2.0:.8;};
+  P.layoutPartHeight=p=>Number.isFinite(p?.height)?p.height:P.layoutHeightGuess(p?.refdes);
+  P.validLayoutPart=p=>!!p&&typeof p.id==='string'&&typeof p.refdes==='string'&&['top','bottom'].includes(p.side)&&['x','y','w','h','cx','cy','rotation'].every(k=>Number.isFinite(p[k]))&&p.w>=0&&p.h>=0
+    &&(p.height===null||Number.isFinite(p.height)&&p.height>=0&&p.height<=200)&&(p.powerW===null||Number.isFinite(p.powerW)&&p.powerW>=0&&p.powerW<=1000)&&Array.isArray(p.poly)&&p.poly.every(q=>Array.isArray(q)&&q.length===2&&q.every(Number.isFinite))
+    &&(p.heatsinkThetaSa===undefined||p.heatsinkThetaSa===null||P.validHeatsink({heatsinkThetaSa:p.heatsinkThetaSa,heatsinkThetaCs:p.heatsinkThetaCs,heatsinkHeightMm:p.heatsinkHeightMm}));
+  // Heat sink on an imported layout part: same fields and presets as a page-1 component.
+  P.layoutHasHeatsink=p=>!!p&&Number.isFinite(p.heatsinkThetaSa)&&p.heatsinkThetaSa>0;
+  P.validLayout=l=>l===null||(!!l&&typeof l==='object'&&Array.isArray(l.parts)&&l.parts.every(P.validLayoutPart)&&new Set(l.parts.map(p=>p.id)).size===l.parts.length);
   P.shieldCheck=(state=P.state)=>{
     const comp=id=>state.components.find(c=>c.id===id),rect=p=>{const w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;return {x:p.x,y:p.y,w,h};};
     const result=[],inside=new Set();

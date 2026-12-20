@@ -287,11 +287,12 @@
     const line=P.ui.selectedKind==='line'?P.line(P.ui.selected):null;
     const box=P.ui.selectedKind==='text'?P.textBox(P.ui.selected):null;
     document.getElementById('selection-badge').textContent=c?'COMPONENT':edge?'CONNECTION':line?'LINE':box?'TEXT':'NO SELECTION';
-    if(c)component(c);else if(edge)connection(edge);else if(line)freeLine(line);else if(box)textBox(box);else {const empty=text('div','no-selection','');empty.append(text('div','icon','⌖'),text('strong','','Inspect your engineering graph'),text('p','','Select a block, connection, line or text box to edit.'));panel.append(empty);}
+    if(c)component(c);else if(edge)connection(edge);else if(line)freeLine(line);else if(box)textBox(box);else if(P.layoutUI?.selected()){document.getElementById('selection-badge').textContent='LAYOUT PART';const wrap=text('div','layout-inspector','');panel.append(wrap);P.layoutUI.editor(wrap);}else {const empty=text('div','no-selection','');empty.append(text('div','icon','⌖'),text('strong','','Inspect your engineering graph'),text('p','','Select a block, connection, line or text box to edit.'));panel.append(empty);}
     panel.scrollTop=scroll;
   }
   P.subscribe(({type,id})=>{
-    if(['selection','remove','connection-remove','line-remove','text-remove','clear','project-load'].includes(type))render(['selection','project-load','clear'].includes(type));
+    if(['selection','remove','connection-remove','line-remove','text-remove','clear','project-load','layout-select'].includes(type))render(['selection','project-load','clear','layout-select'].includes(type));
+    else if(type==='placement-update'&&P.layoutUI?.selected()&&!P.ui.selection.length)render();
     if(type==='line-update'&&P.ui.selected===id){const line=P.line(id);for(const key of ['x1','y1','x2','y2']){const input=panel.querySelector(`[name="${key}"]`);if(input&&document.activeElement!==input)input.value=line[key];}}
     if(type==='ports'){
       if(!panel.contains(document.activeElement)||!document.activeElement.matches('input,select,textarea'))render();

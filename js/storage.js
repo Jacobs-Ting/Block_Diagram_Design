@@ -40,6 +40,9 @@
     raw.board.shape=raw.board.shape??'rect';raw.board.cornerRadius=raw.board.cornerRadius??0;if(P.boardGeom&&!P.boardGeom.validBoard(raw.board))throw new Error('PCB 外型無效：外型須為矩形／圓角矩形／圓形，圓角 R 不可超過短邊一半，圓形板寬高須相同。');
     raw.board.thickness=raw.board.thickness??1.6;
     // Optional sub board (two-board stack through B2B connectors).
+    if(raw.layout===undefined)raw.layout=null;
+    // Older imports could read Allegro's .comp_height_area as a height: drop implausible heights so they are re-estimated.
+    if(Array.isArray(raw.layout?.parts))for(const q of raw.layout.parts)if(q&&Number.isFinite(q.height)&&q.height>100)q.height=null;if(P.validLayout&&!P.validLayout(raw.layout))throw new Error('匯入的 Layout（ODB++）資料無效。');if(raw.layout&&raw.board.shape!=='poly')throw new Error('Layout 資料須搭配 Layout 外框。');
     if(raw.subBoard===undefined)raw.subBoard=null;if(raw.subBoard!==null){if(typeof raw.subBoard!=='object'||!P.subBoardDefaults)throw new Error('副板資料無效。');raw.subBoard={...P.subBoardDefaults,...raw.subBoard};if(!P.validSubBoard(raw.subBoard))throw new Error('副板尺寸或堆疊設定無效。');}
     if(!Number.isFinite(raw.board.thickness)||raw.board.thickness<0.1||raw.board.thickness>100)throw new Error('PCB 板厚須為 0.1–100 mm。');
     // Migrate existing projects: use the old placement dimensions when no IC dimensions were stored.
@@ -53,7 +56,7 @@
   }
   function load(raw){
     const data=validate(clone(raw));P.setMode('select');P.select(null);
-    P.state.subBoard=data.subBoard||null;
+    P.state.subBoard=data.subBoard||null;P.state.layout=data.layout||null;
     for(const key of ['project','workspace','appearance','board','linkBudget','prd','thermal','components','ports','connections','lines','textBoxes','placements','zones','rules'])P.state[key]=data[key]??P.state[key];
     P.ui.warning='';P.notify('project-load');return true;
   }

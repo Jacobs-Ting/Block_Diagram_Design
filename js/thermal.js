@@ -23,6 +23,8 @@
   function grid(state,spec,s,rows,maxCells,find){
     const b=spec.board,G=P.boardGeom,cuts=G?G.cutouts(state,spec.id):[];
     const sources=P.boardPlacements(state,spec.id).map(p=>{const c=find(p.componentId);if(!c||P.isCutout?.(c))return null;const w=p.rotation%180?p.height:p.width,h=p.rotation%180?p.width:p.height;return {p,c,x:p.x,y:p.y,w,h,power:p.mate?0:partPower(c,s.usePeak,rows),height:p.mate||P.cameraThrough?.(c)?(P.partHeightOf?.(c,p,state)??0):(c.icThickness||0)};}).filter(Boolean);
+    // Imported layout parts (ODB++) are heat sources on the main board; their power is entered per part.
+    if(spec.id==='main'&&state.layout)for(const lp of state.layout.parts){const h=P.layoutPartHeight?P.layoutPartHeight(lp):(lp.height||.8);sources.push({p:{side:lp.side,layout:true},c:{id:'L:'+lp.id,name:lp.refdes+(lp.part?` (${lp.part})`:''),icThickness:h,...(P.layoutHasHeatsink?.(lp)?{heatsinkThetaSa:lp.heatsinkThetaSa,heatsinkThetaCs:lp.heatsinkThetaCs,heatsinkHeightMm:lp.heatsinkHeightMm}:{})},layout:lp,x:lp.x,y:lp.y,w:lp.w,h:lp.h,power:lp.powerW>0?lp.powerW:0,height:h});}
     const dx=Math.max(.25,Math.sqrt(b.width*b.height/maxCells)),nx=Math.max(4,Math.ceil(b.width/dx)),ny=Math.max(4,Math.ceil(b.height/dx)),cx=b.width/nx,cy=b.height/ny,n=nx*ny;
     const q=new Float64Array(n),cellArea=(cx/1000)*(cy/1000),areaTop=new Float64Array(n).fill(1),areaBottom=new Float64Array(n).fill(1),sink=new Float64Array(n);
     // Board material mask: cells whose centre lies outside the outline or inside a cutout are removed (adiabatic edges).
@@ -96,7 +98,7 @@
       for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(!solid[j*nx+i])continue;const v=T[base+j*nx+i];sum+=v;n++;if(v>max)max=v;}
       const area=src.w*src.h/100; // cm²
       const hs=P.hasHeatsink?.(src.c),G=hs?1/(src.c.heatsinkThetaSa+(src.c.heatsinkThetaCs||0)):0;
-      return {board:g.id,heatsink:hs?{thetaSa:src.c.heatsinkThetaSa,thetaCs:src.c.heatsinkThetaCs,heatW:G*(n?sum/n:0)}:null,id:src.c.id,name:src.c.name,side:src.p.side||'top',x:src.x+src.w/2,y:src.y+src.h/2,power:src.power,density:area>0?src.power/area:0,dtAvg:n?sum/n:0,dtMax:max,tMax:s.ambientC+max,tAvg:s.ambientC+(n?sum/n:0),missing:(P.componentPower?P.componentPower(src.c,rows).source==='missing':src.c.powerW===null)&&!P.powerOptional?.(src.c),pa:P.componentPower?.(src.c,rows).pa||null};
+      return {board:g.id,heatsink:hs?{thetaSa:src.c.heatsinkThetaSa,thetaCs:src.c.heatsinkThetaCs,heatW:G*(n?sum/n:0)}:null,id:src.c.id,name:src.c.name,side:src.p.side||'top',x:src.x+src.w/2,y:src.y+src.h/2,power:src.power,density:area>0?src.power/area:0,dtAvg:n?sum/n:0,dtMax:max,tMax:s.ambientC+max,tAvg:s.ambientC+(n?sum/n:0),missing:src.layout?false:(P.componentPower?P.componentPower(src.c,rows).source==='missing':src.c.powerW===null)&&!P.powerOptional?.(src.c),pa:src.layout?null:P.componentPower?.(src.c,rows).pa||null,layout:!!src.layout};
     })).sort((a,z)=>z.dtMax-a.dtMax||z.power-a.power);
     const hRadAmbient=eps*SIGMA*4*Ta**3,G=P.boardGeom;
     // Upper bound on what the boards can shed if they were perfectly isothermal at the scale limit (exposed faces).

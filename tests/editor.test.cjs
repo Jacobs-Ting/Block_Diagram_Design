@@ -1113,3 +1113,66 @@ test('B2B pins in 3D: contact tails on both side walls, red pin-1 tail, P1 tags 
   d.querySelector('#sub-xray').click();assert.ok(d.querySelector('#pcb-3d [data-xray="1"]'));
   E.clean();
 });
+test('ODB++ layout: import applies the outline, parts are selectable in 2D / table / 3D, power entry drives thermal and persists',()=>{
+  const E=editor(),{P,d,w,input,pointer}=E;P.state.subBoard=null;
+  d.querySelector('[data-tab="placement"]').click();
+  const outline=[[0,0],[60,0],[60,30],[30,30],[30,40],[0,40]],poly=(x,y,a,b)=>[[x,y],[x+a,y],[x+a,y+b],[x,y+b]];
+  const part=(id,side,x,y,a,b,extra={})=>({id,refdes:id,part:'P-'+id,pkg:'PKG',side,x,y,w:a,h:b,cx:x+a/2,cy:y+b/2,rotation:0,bodyW:a,bodyL:b,poly:poly(x,y,a,b),height:null,pins:4,powerW:null,...extra});
+  const result={job:'demo',step:'pcb',steps:['pcb'],board:{width:60,height:40,outline,holes:[[[5,5],[8,5],[8,8],[5,8]]],thickness:1.2},layers:[{name:'TOP',type:'SIGNAL'}],copperLayers:['TOP','GND','BOTTOM'],
+    parts:[part('U1','top',10,10,8,8),part('R1','top',40,10,1,.5),part('C9','bottom',10,20,1,.5,{height:.5})],warnings:['2 顆元件沒有高度']};
+  P.layoutUI.apply(result,'demo.tgz');
+  assert.equal(P.state.board.shape,'poly');assert.equal(P.state.board.thickness,1.2);assert.equal(P.boardGeom.inRound(P.boardGeom.region(P.state.board),45,35),false);
+  assert.match(d.querySelector('#board-message').textContent,/已匯入 ODB\+\+「demo」/);assert.equal(d.querySelector('#layout-panel').hidden,false);
+  assert.equal(d.querySelectorAll('#layout-table tr[data-layout-part]').length,3);
+  const g=[...d.querySelectorAll('#pcb-parts [data-layout-part]')];assert.deepEqual(g.map(x=>x.dataset.layoutPart).sort(),['R1','U1']);
+  pointer(g.find(x=>x.dataset.layoutPart==='U1'),'pointerdown');assert.equal(P.layoutUI.selected(),'U1');
+  const pw=d.querySelector('#layout-power');assert.ok(pw);input(pw,'2.5','change');
+  assert.equal(P.state.layout.parts[0].powerW,2.5);assert.match(d.querySelector('#layout-summary').textContent,/已填功耗 1 顆，合計 2.5 W/);
+  // table row input and filter
+  input(d.querySelector('#layout-filter'),'power','change');assert.equal(d.querySelectorAll('#layout-table tr[data-layout-part]').length,1);
+  input(d.querySelector('#layout-filter'),'all','change');input(d.querySelector('#layout-search'),'c9');
+  const row=d.querySelector('#layout-table tr[data-layout-part="C9"] .layout-power-input');input(row,'0.3','change');assert.equal(P.state.layout.parts[2].powerW,.3);
+  input(row,'-1','change');assert.equal(P.state.layout.parts[2].powerW,.3);
+  const t=P.thermal.solve();const u=t.parts.find(p=>p.id==='L:U1');assert.ok(u&&u.layout&&u.power===2.5&&u.tMax>t.parts.find(p=>p.id==='L:R1').tMax);
+  assert.ok(Math.abs(t.parts.filter(p=>p.layout).reduce((s,p)=>s+p.power,0)-2.8)<1e-9);
+  // 3D picking id selects the layout part
+  d.querySelector('#layout-table tr[data-layout-part="C9"] .link-button').click();assert.equal(P.layoutUI.selected(),'C9');assert.equal(d.querySelector('#placement-side').value,'bottom');
+  // persistence round-trip
+  assert.equal(P.saveProject(),true);P.state.layout=null;P.loadSavedProject();assert.equal(P.state.layout.parts.length,3);assert.equal(P.state.layout.parts[0].powerW,2.5);assert.equal(P.state.board.shape,'poly');
+  // remove → rectangle of the same size
+  d.querySelector('#layout-remove').click();assert.equal(P.state.layout,null);assert.equal(P.state.board.shape,'rect');assert.equal(P.state.board.width,60);assert.equal(d.querySelector('#layout-panel').hidden,true);
+  E.clean();
+});
+test('3D rotation with an imported layout draws a light scene (no passives, no labels) and restores the full scene on release',()=>{
+  const E=editor(),{P,d,pointer}=E;P.state.subBoard=null;d.querySelector('[data-tab="placement"]').click();
+  const poly=(x,y,a,b)=>[[x,y],[x+a,y],[x+a,y+b],[x,y+b]],part=(id,x,y,a,b,extra={})=>({id,refdes:id,part:'',pkg:'',side:'top',x,y,w:a,h:b,cx:x+a/2,cy:y+b/2,rotation:0,bodyW:a,bodyL:b,poly:poly(x,y,a,b),height:null,pins:2,powerW:null,...extra});
+  const parts=[part('U1',10,10,8,8),part('C1',30,10,1,.5,{powerW:.2})];for(let k=0;k<40;k++)parts.push(part('R'+(k+1),40+(k%10)*1.5,20+Math.floor(k/10)*1.5,1,.5));
+  P.layoutUI.apply({job:'j',step:'s',board:{width:80,height:40,outline:[[0,0],[80,0],[80,40],[0,40]],holes:[],thickness:1},layers:[],copperLayers:[],parts,warnings:[]},'j.tgz');
+  const svg=d.querySelector('#pcb-3d');svg.setPointerCapture=()=>{};
+  const ids=()=>new Set([...svg.querySelectorAll('[data-component^="L:"]')].map(g=>g.dataset.component));
+  assert.equal(ids().size,42);assert.ok(svg.querySelectorAll('text').length>=42);
+  pointer(svg,'pointerdown',0,0);pointer(svg,'pointermove',30,10);assert.equal(P.pcb3d.interactive(),true);P.pcb3d.render();
+  assert.deepEqual([...ids()].sort(),['L:C1','L:U1'],'powered and large parts stay while rotating');assert.equal(svg.querySelectorAll('[data-component] title').length,0);
+  pointer(svg,'pointerup',30,10);assert.equal(P.pcb3d.interactive(),false);assert.equal(ids().size,42);
+  E.clean();
+});
+test('ODB++ layout part heat sink: preset / custom values, lowers the part temperature, drawn in 2D and 3D, persists',()=>{
+  const E=editor(),{P,d,input}=E;P.state.subBoard=null;d.querySelector('[data-tab="placement"]').click();
+  const poly=(x,y,a,b)=>[[x,y],[x+a,y],[x+a,y+b],[x,y+b]],part=(id,x,y,a,b,extra={})=>({id,refdes:id,part:'',pkg:'',side:'top',x,y,w:a,h:b,cx:x+a/2,cy:y+b/2,rotation:0,bodyW:a,bodyL:b,poly:poly(x,y,a,b),height:1.2,pins:2,powerW:null,...extra});
+  P.layoutUI.apply({job:'j',step:'s',board:{width:100,height:60,outline:[[0,0],[100,0],[100,60],[0,60]],holes:[],thickness:1.6},layers:[],copperLayers:[],parts:[part('U1',40,20,20,20,{powerW:8})],warnings:[]},'j.tgz');
+  const t0=P.thermal.solve().parts.find(p=>p.id==='L:U1').tMax;
+  P.layoutUI.select('U1');assert.equal(d.querySelector('#selection-badge').textContent,'LAYOUT PART');const sel=d.querySelector('#properties-content #layout-heatsink');assert.ok(sel,'heat sink in Properties');assert.equal(d.querySelectorAll('#layout-heatsink').length,1);assert.equal(sel.value,'none');
+  input(sel,'medium','change');const u=P.state.layout.parts[0];assert.equal(u.heatsinkThetaSa,12);assert.equal(u.heatsinkHeightMm,10);assert.equal(u.heatsinkThetaCs,.5);
+  const r=P.thermal.solve(),t1=r.parts.find(p=>p.id==='L:U1');assert.ok(t1.heatsink&&t1.tMax<t0-5,`${t0} → ${t1.tMax}`);assert.ok(r.heatsinkW>1);
+  const th=d.querySelector('#layout-heatsinkThetaSa');assert.ok(th);input(th,'4','change');assert.equal(u.heatsinkThetaSa,4);assert.equal(d.querySelector('#layout-heatsink').value,'custom');
+  input(d.querySelector('#layout-heatsinkThetaSa'),'0','change');assert.equal(u.heatsinkThetaSa,4,'invalid θsa rejected');
+  assert.ok(P.thermal.solve().parts.find(p=>p.id==='L:U1').tMax<t1.tMax);
+  assert.ok(d.querySelector('#pcb-parts [data-layout-part="U1"].heatsink .layout-heatsink'));
+  assert.match(d.querySelector('#layout-summary').textContent,/散熱片 1 顆/);
+  assert.ok(d.querySelectorAll('#pcb-3d [data-component="L:U1"].pcb-lead').length>=4,'heat sink base + fins in 3D');
+  assert.equal(P.saveProject(),true);P.loadSavedProject();assert.equal(P.state.layout.parts[0].heatsinkThetaSa,4);
+  P.layoutUI.select('U1');input(d.querySelector('#layout-heatsink'),'none','change');
+  const comp=P.addComponent('CPU');P.select(comp.id);assert.equal(P.layoutUI.selected(),null);assert.equal(d.querySelector('#selection-badge').textContent,'COMPONENT');
+  P.layoutUI.select('U1');assert.equal(P.ui.selection.length,0);assert.equal(d.querySelector('#selection-badge').textContent,'LAYOUT PART');assert.equal('heatsinkThetaSa' in P.state.layout.parts[0],false);
+  E.clean();
+});

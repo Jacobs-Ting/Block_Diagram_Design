@@ -77,6 +77,19 @@ Placement 工具列的「板外型」可選 **矩形**、**圓角矩形**（四�
 - 2D 會把板子挖空；3D 看得到孔壁，從孔中可看到另一面的元件。
 - 發熱評估會移除孔內的板材，熱量只能繞過孔傳導。
 
+## 匯入 ODB++ Layout（板外框＋元件）做發熱評估
+
+Placement 頁上方「匯入 ODB++」可讀 Allegro 等 EDA 匯出的 ODB++（`.tgz`／`.tar`／`.zip`，或用「匯入 ODB++ 資料夾」選已解壓縮的資料夾）。檔案只在本機瀏覽器解析，不會上傳。
+
+- **板外框**：取 step 的 `profile`，最大外框成為主板外型（Layout 外框，可含弧線與內部挖孔），板厚取 `.board_thickness`，沒有時沿用原設定。
+- **元件**：讀 `layers/comp_+_top`、`comp_+_bot` 的 CMP（位號、料號、座標、旋轉、鏡像），本體尺寸取 `eda/data` 的封裝外形；高度取元件或料號屬性中含 height 的欄位（如 `.comp_height`、`COMP_HEIGHT`），沒有時依位號類別估算（表格中以 * 標示，可在編輯區改）。
+- **選取與功耗**：點板上元件（2D 或 3D）或下方「Layout 元件」清單的位號，在編輯區輸入功耗 W；也可直接在清單的功耗欄輸入。清單可搜尋位號／料號／封裝並篩選 IC、已填功耗、Top／Bottom。
+- **散熱片**：ODB++ 不含散熱片。選取 Layout 元件後，在右側 PROPERTIES 面板（與功耗、高度同一處）選散熱方案（與第一頁元件相同的預設：小型／中型／大型鰭片／散熱片＋風扇），或自訂 θsa、θcs 與高度；散熱片蓋住元件本體，熱經 1/(θcs+θsa) 直接散到環境，2D 以虛線框標示，3D 畫出底板與鰭片，存檔會保留。
+- **發熱評估**：有功耗的 Layout 元件就是熱源，與第一頁擺件、散熱片、副板一起計算；溫度表的「顯示」會跳到該元件。
+- Layout 元件不會變成第一頁的方塊；匯入時主板上原本的規劃擺件會改回未擺放（副板保留）。「移除 Layout」把板子改回同尺寸矩形。專案存檔會保留 Layout 與每顆元件的功耗。
+- 3D 旋轉／縮放時自動切換輕量顯示：只畫有填功耗、面積 ≥ 6 mm² 或高度 ≥ 1.5 mm 的元件，不畫文字標籤；放開滑鼠（或滾輪停止約 0.2 秒）後補回完整畫面。熱力圖與溫度標籤在旋轉中照常顯示。
+- 支援壓縮成員（`.Z`／`.gz`）。目前未解析銅箔與鑽孔，板面熱傳仍用「板面等效熱傳導 k」估算。
+
 ## 雙板堆疊（主板＋副板，B2B 結合）
 
 Placement 工具列最上方按「＋ 新增副板（B2B 堆疊）」即可加入第二塊板，例如主板與 RF 子板以 B2B 對插。
@@ -295,6 +308,8 @@ Undo/Redo、Zoom/Pan 仍屬後續工作；PCB Placement、Zone／Design Check、
 - `js/architecture.js`：SVG Block、Handle、Port 與 Pointer 操作。
 - `js/properties.js`：Component／Port／Connection 表單。
 - `js/app.js`：元件庫、頁籤、工具列、清單、狀態與警告。
+- `js/odb-import.js`：ODB++ 讀檔（tgz／tar／zip／資料夾、.Z LZW 解壓）與板外框、元件、封裝解析。
+- `js/layout-ui.js`：Layout 元件匯入／移除、清單、2D 繪製、選取與功耗輸入。
 
 傳統 scripts 按序載入 `window.Planner` namespace，支援直接 file:// 開啟。拖曳／縮放不重建 SVG Block，只更新目標節點與相關連線。詳細 Schema 見 `DATA_MODEL.md`。
 
